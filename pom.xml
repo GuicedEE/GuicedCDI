@@ -38,9 +38,9 @@
     </organization>
 
     <scm>
-        <url>${project.baseUrl}.git</url>
-        <connection>scm:git:${project.baseUrl}.git</connection>
-        <developerConnection>scm:git:${project.baseUrl}.git</developerConnection>
+        <url>https://github.com/GuicedEE/GuicedCDI</url>
+        <connection>scm:git:https://github.com/GuicedEE/GuicedCDI.git</connection>
+        <developerConnection>scm:git:https://github.com/GuicedEE/GuicedCDI.git</developerConnection>
     </scm>
 
     <developers>
