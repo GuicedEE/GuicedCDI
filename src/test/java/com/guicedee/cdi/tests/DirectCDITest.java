@@ -86,12 +86,13 @@ public class DirectCDITest {
         assertTrue(beanManager.containsBean(GuiceCDIBeanManager.class), "Bean manager should exist");
 
         // When using Guice as the CDI provider, containsBean always returns true
-        assertTrue(beanManager.containsBean(NonExistentBean.class), "When using Guice as the CDI provider, containsBean always returns true");
+        assertTrue(
+                beanManager.containsBean(NonExistentBean.class),
+                "When using Guice as the CDI provider, containsBean always returns true");
     }
 
     /**
      * A non-existent bean class for testing.
      */
-    public static class NonExistentBean {
-    }
+    public static class NonExistentBean {}
 }

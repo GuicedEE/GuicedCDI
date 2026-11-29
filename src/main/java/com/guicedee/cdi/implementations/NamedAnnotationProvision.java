@@ -9,8 +9,7 @@ import java.lang.annotation.Annotation;
 /**
  * Converts CDI @Named annotations into Guice Named bindings.
  */
-public class NamedAnnotationProvision implements NamedAnnotationProvider
-{
+public class NamedAnnotationProvision implements NamedAnnotationProvider {
     /**
      * Builds a Guice Named annotation from a CDI annotation instance.
      *
@@ -18,10 +17,8 @@ public class NamedAnnotationProvision implements NamedAnnotationProvider
      * @return The Guice Named annotation, or null when unsupported
      */
     @Override
-    public Named getNamedAnnotation(Annotation annotationType)
-    {
-        if(annotationType instanceof jakarta.inject.Named name)
-            return Names.named(name.value());
+    public Named getNamedAnnotation(Annotation annotationType) {
+        if (annotationType instanceof jakarta.inject.Named name) return Names.named(name.value());
 
         return null;
     }
@@ -33,10 +30,8 @@ public class NamedAnnotationProvision implements NamedAnnotationProvider
      * @return The Guice Named annotation, or null when unsupported
      */
     @Override
-    public Named getNamedAnnotation(Class<? extends Annotation> annotationType)
-    {
-        if(annotationType == jakarta.inject.Named.class)
-            return Names.named("bindable");
+    public Named getNamedAnnotation(Class<? extends Annotation> annotationType) {
+        if (annotationType == jakarta.inject.Named.class) return Names.named("bindable");
         return null;
     }
 }

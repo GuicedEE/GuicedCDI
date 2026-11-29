@@ -60,5 +60,4 @@ public class DirectGuiceCDIBeanManagerTest {
         // Test containsBean with an existing bean
         assertTrue(beanManager.containsBean(TestGuiceCDIBeanManager.class), "Bean manager should contain itself");
     }
-
 }

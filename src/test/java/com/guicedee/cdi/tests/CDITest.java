@@ -53,12 +53,13 @@ public class CDITest {
         // Check if a bean exists through the CDI utility class
         assertTrue(CDI.containsBean(GuiceCDIBeanManager.class), "Bean manager should exist");
         // When using Guice as the CDI provider, containsBean always returns true
-        assertTrue(CDI.containsBean(NonExistentBean.class), "When using Guice as the CDI provider, containsBean always returns true");
+        assertTrue(
+                CDI.containsBean(NonExistentBean.class),
+                "When using Guice as the CDI provider, containsBean always returns true");
     }
 
     /**
      * A non-existent bean class for testing.
      */
-    public static class NonExistentBean {
-    }
+    public static class NonExistentBean {}
 }

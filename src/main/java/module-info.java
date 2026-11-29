@@ -8,19 +8,27 @@ import com.guicedee.client.services.lifecycle.IGuiceModule;
 
 module com.guicedee.cdi {
     exports com.guicedee.cdi;
+
     requires transitive com.guicedee.client;
     requires jakarta.cdi;
     requires jakarta.el;
 
-    provides ICDIProvider with GuiceCDIProviderImpl;
-    provides IGuiceModule with GuiceCDIModule;
-    provides BindScopeProvider with BindScopeProvision;
-    provides InjectionPointProvider with InjectionPointProvision;
-    provides com.google.inject.gee.BindingAnnotationProvider with BindingAnnotationsProvision;
-    provides com.google.inject.gee.NamedAnnotationProvider with NamedAnnotationProvision;
-    provides com.google.inject.gee.InjectorAnnotationsProvider with InjectorAnnotationsProvision;
-    provides com.google.inject.gee.ScopeAnnotationProvider with ScopeAnnotationProvision;
-
+    provides ICDIProvider with
+            GuiceCDIProviderImpl;
+    provides IGuiceModule with
+            GuiceCDIModule;
+    provides BindScopeProvider with
+            BindScopeProvision;
+    provides InjectionPointProvider with
+            InjectionPointProvision;
+    provides com.google.inject.gee.BindingAnnotationProvider with
+            BindingAnnotationsProvision;
+    provides com.google.inject.gee.NamedAnnotationProvider with
+            NamedAnnotationProvision;
+    provides com.google.inject.gee.InjectorAnnotationsProvider with
+            InjectorAnnotationsProvision;
+    provides com.google.inject.gee.ScopeAnnotationProvider with
+            ScopeAnnotationProvision;
 
     uses ICDIProvider;
 }

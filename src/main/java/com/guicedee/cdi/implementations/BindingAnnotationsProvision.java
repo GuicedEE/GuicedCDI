@@ -9,16 +9,14 @@ import java.util.List;
 /**
  * Supplies CDI qualifier annotations to Guice's binding annotation registry.
  */
-public class BindingAnnotationsProvision implements BindingAnnotationProvider
-{
+public class BindingAnnotationsProvision implements BindingAnnotationProvider {
     /**
      * Returns the annotation types treated as binding annotations.
      *
      * @return The list of binding annotation marker types
      */
     @Override
-    public List<Class<? extends Annotation>> getBindingAnnotations()
-    {
+    public List<Class<? extends Annotation>> getBindingAnnotations() {
         return List.of(Qualifier.class);
     }
 }

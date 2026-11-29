@@ -23,7 +23,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * Gets the singleton instance of GuicedCDI.
-     * 
+     *
      * @return The singleton instance
      */
     public static GuicedCDI getInstance() {
@@ -39,7 +39,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * A private inner class that implements Instance<T> and delegates to IGuiceContext.get().
-     * 
+     *
      * @param <T> The type of the bean
      */
     private static class GuicedCDIInstance<T> implements Instance<T> {
@@ -48,7 +48,7 @@ public class GuicedCDI extends CDI<Object> {
 
         /**
          * Constructs a new GuicedCDIInstance with the specified type and qualifiers.
-         * 
+         *
          * @param type The type of the bean
          * @param qualifiers The qualifiers
          */
@@ -59,7 +59,7 @@ public class GuicedCDI extends CDI<Object> {
 
         /**
          * Gets an instance of the specified type.
-         * 
+         *
          * @param <U> The type of the bean
          * @param subtype The class of the bean
          * @param qualifiers The qualifiers
@@ -72,7 +72,7 @@ public class GuicedCDI extends CDI<Object> {
 
         /**
          * Gets an instance of the specified type.
-         * 
+         *
          * @param <U> The type of the bean
          * @param subtype The type literal of the bean
          * @param qualifiers The qualifiers
@@ -85,7 +85,7 @@ public class GuicedCDI extends CDI<Object> {
 
         /**
          * Gets an instance of the specified type.
-         * 
+         *
          * @param qualifiers The qualifiers
          * @return An instance of the bean
          */
@@ -96,7 +96,7 @@ public class GuicedCDI extends CDI<Object> {
 
         /**
          * Checks if the instance is unsatisfied.
-         * 
+         *
          * @return true if the instance is unsatisfied, false otherwise
          */
         @Override
@@ -106,7 +106,7 @@ public class GuicedCDI extends CDI<Object> {
 
         /**
          * Checks if the instance is ambiguous.
-         * 
+         *
          * @return true if the instance is ambiguous, false otherwise
          */
         @Override
@@ -116,7 +116,7 @@ public class GuicedCDI extends CDI<Object> {
 
         /**
          * Destroys the specified instance.
-         * 
+         *
          * @param instance The instance to destroy
          */
         @Override
@@ -126,7 +126,7 @@ public class GuicedCDI extends CDI<Object> {
 
         /**
          * Gets a handle for the instance.
-         * 
+         *
          * @return A handle for the instance
          */
         @Override
@@ -136,7 +136,7 @@ public class GuicedCDI extends CDI<Object> {
 
         /**
          * Gets handles for the instance.
-         * 
+         *
          * @return Handles for the instance
          */
         @Override
@@ -146,7 +146,7 @@ public class GuicedCDI extends CDI<Object> {
 
         /**
          * Gets the instance.
-         * 
+         *
          * @return The instance
          */
         @Override
@@ -160,7 +160,7 @@ public class GuicedCDI extends CDI<Object> {
 
         /**
          * Gets an iterator for the instance.
-         * 
+         *
          * @return An iterator for the instance
          */
         @Override
@@ -171,7 +171,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * Gets the bean manager.
-     * 
+     *
      * @return The bean manager
      */
     @Override
@@ -182,7 +182,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * Gets an instance of the specified type.
-     * 
+     *
      * @param <U> The type of the bean
      * @param subtype The class of the bean
      * @param qualifiers The qualifiers
@@ -195,7 +195,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * Gets an instance of the specified type.
-     * 
+     *
      * @param <U> The type of the bean
      * @param subtype The type literal of the bean
      * @param qualifiers The qualifiers
@@ -208,7 +208,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * Gets an instance of the specified type.
-     * 
+     *
      * @param qualifiers The qualifiers
      * @return An instance of the bean
      */
@@ -219,7 +219,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * Checks if the instance is unsatisfied.
-     * 
+     *
      * @return true if the instance is unsatisfied, false otherwise
      */
     @Override
@@ -229,7 +229,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * Checks if the instance is ambiguous.
-     * 
+     *
      * @return true if the instance is ambiguous, false otherwise
      */
     @Override
@@ -239,7 +239,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * Destroys the specified instance.
-     * 
+     *
      * @param instance The instance to destroy
      */
     @Override
@@ -249,7 +249,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * Gets a handle for the instance.
-     * 
+     *
      * @return A handle for the instance
      */
     @Override
@@ -259,7 +259,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * Gets handles for the instance.
-     * 
+     *
      * @return Handles for the instance
      */
     @Override
@@ -269,7 +269,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * Gets the instance.
-     * 
+     *
      * @return The instance
      */
     @Override
@@ -279,7 +279,7 @@ public class GuicedCDI extends CDI<Object> {
 
     /**
      * Gets an iterator for the instance.
-     * 
+     *
      * @return An iterator for the instance
      */
     @Override

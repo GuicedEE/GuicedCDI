@@ -20,7 +20,7 @@ import java.util.*;
 /**
  * An adapter that implements the Jakarta CDI BeanManager interface and delegates to GuiceCDIBeanManager.
  * This class is used to bridge between Jakarta CDI and Guiced's CDI implementation.
- * 
+ *
  * This is an abstract class that implements only the key methods of the BeanManager interface.
  * The remaining methods are left as abstract or throw UnsupportedOperationException.
  */
@@ -31,7 +31,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Constructs a new GuiceCDIBeanManagerAdapter with the specified bean manager.
-     * 
+     *
      * @param beanManager The bean manager to delegate to
      */
     public GuiceCDIBeanManagerAdapter(GuiceCDIBeanManager beanManager) {
@@ -40,7 +40,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Creates a creational context.
-     * 
+     *
      * @param <T> The type of the contextual
      * @param contextual The contextual
      * @return The creational context
@@ -63,7 +63,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets a reference to a bean.
-     * 
+     *
      * @param bean The bean
      * @param beanType The bean type
      * @param ctx The creational context
@@ -79,7 +79,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets an injectable reference to a bean.
-     * 
+     *
      * @param injectionPoint The injection point
      * @param ctx The creational context
      * @return An injectable reference to the bean
@@ -95,7 +95,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets a bean with the specified type and qualifiers.
-     * 
+     *
      * @param <T> The type of the bean
      * @param beanType The class of the bean
      * @param qualifiers The qualifiers
@@ -107,7 +107,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets a bean with the specified type and qualifiers.
-     * 
+     *
      * @param <T> The type of the bean
      * @param beanType The type literal of the bean
      * @param qualifiers The qualifiers
@@ -119,7 +119,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets beans with the specified type and qualifiers.
-     * 
+     *
      * @param beanType The bean type
      * @param qualifiers The qualifiers
      * @return The beans
@@ -131,7 +131,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets beans with the specified name.
-     * 
+     *
      * @param name The name
      * @return The beans
      */
@@ -142,7 +142,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Resolves a bean from a set of beans.
-     * 
+     *
      * @param <X> The type of the bean
      * @param beans The beans
      * @return The resolved bean
@@ -154,7 +154,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Validates an injection point.
-     * 
+     *
      * @param injectionPoint The injection point
      */
     @Override
@@ -164,7 +164,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Fires an event.
-     * 
+     *
      * @param event The event
      * @param qualifiers The qualifiers
      */
@@ -174,7 +174,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets a passivation capable bean by id.
-     * 
+     *
      * @param id The bean id
      * @return The bean
      */
@@ -185,7 +185,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Resolves observer methods for an event.
-     * 
+     *
      * @param <T> The type of the event
      * @param event The event
      * @param qualifiers The qualifiers
@@ -198,7 +198,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Resolves decorators for a set of types.
-     * 
+     *
      * @param types The types
      * @param qualifiers The qualifiers
      * @return The decorators
@@ -210,7 +210,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Resolves interceptors for an interception type.
-     * 
+     *
      * @param type The interception type
      * @param interceptorBindings The interceptor bindings
      * @return The interceptors
@@ -222,7 +222,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Checks if an annotation type is a scope.
-     * 
+     *
      * @param annotationType The annotation type
      * @return true if the annotation type is a scope, false otherwise
      */
@@ -233,7 +233,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Checks if an annotation type is a normal scope.
-     * 
+     *
      * @param annotationType The annotation type
      * @return true if the annotation type is a normal scope, false otherwise
      */
@@ -244,7 +244,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Checks if an annotation type is a passivating scope.
-     * 
+     *
      * @param annotationType The annotation type
      * @return true if the annotation type is a passivating scope, false otherwise
      */
@@ -255,7 +255,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Checks if an annotation type is a qualifier.
-     * 
+     *
      * @param annotationType The annotation type
      * @return true if the annotation type is a qualifier, false otherwise
      */
@@ -266,7 +266,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Checks if two qualifiers are equivalent.
-     * 
+     *
      * @param qualifier1 The first qualifier
      * @param qualifier2 The second qualifier
      * @return true if the qualifiers are equivalent, false otherwise
@@ -278,7 +278,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets the hash code for a qualifier.
-     * 
+     *
      * @param qualifier The qualifier
      * @return The hash code
      */
@@ -289,7 +289,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Checks if an annotation type is a stereotype.
-     * 
+     *
      * @param annotationType The annotation type
      * @return true if the annotation type is a stereotype, false otherwise
      */
@@ -300,7 +300,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets the stereotype definition for an annotation type.
-     * 
+     *
      * @param stereotype The annotation type
      * @return The stereotype definition
      */
@@ -311,7 +311,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Checks if an annotation type is an interceptor binding.
-     * 
+     *
      * @param annotationType The annotation type
      * @return true if the annotation type is an interceptor binding, false otherwise
      */
@@ -322,7 +322,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets the interceptor binding definition for an annotation type.
-     * 
+     *
      * @param bindingType The annotation type
      * @return The interceptor binding definition
      */
@@ -333,7 +333,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Checks if two interceptor bindings are equivalent.
-     * 
+     *
      * @param binding1 The first interceptor binding
      * @param binding2 The second interceptor binding
      * @return true if the interceptor bindings are equivalent, false otherwise
@@ -345,7 +345,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets the hash code for an interceptor binding.
-     * 
+     *
      * @param binding The interceptor binding
      * @return The hash code
      */
@@ -356,7 +356,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets the context for a scope type.
-     * 
+     *
      * @param scopeType The scope type
      * @return The context
      */
@@ -367,7 +367,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Creates an interception factory.
-     * 
+     *
      * @param <T> The type of the bean
      * @param ctx The creational context
      * @param clazz The class of the bean
@@ -380,7 +380,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Creates an annotated type.
-     * 
+     *
      * @param <T> The type of the bean
      * @param type The class of the bean
      * @return The annotated type
@@ -392,7 +392,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Creates bean attributes.
-     * 
+     *
      * @param <T> The type of the bean
      * @param annotatedType The annotated type
      * @return The bean attributes
@@ -404,7 +404,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Creates bean attributes.
-     * 
+     *
      * @param annotatedMember The annotated member
      * @return The bean attributes
      */
@@ -415,7 +415,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets an injection target factory.
-     * 
+     *
      * @param <T> The type of the bean
      * @param annotatedType The annotated type
      * @return The injection target factory
@@ -427,7 +427,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Creates a bean.
-     * 
+     *
      * @param <T> The type of the bean
      * @param attributes The bean attributes
      * @param beanClass The bean class
@@ -435,13 +435,14 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
      * @return The bean
      */
     @Override
-    public <T> Bean<T> createBean(BeanAttributes<T> attributes, Class<T> beanClass, InjectionTargetFactory<T> injectionTargetFactory) {
+    public <T> Bean<T> createBean(
+            BeanAttributes<T> attributes, Class<T> beanClass, InjectionTargetFactory<T> injectionTargetFactory) {
         throw new UnsupportedOperationException("Not implemented");
     }
 
     /**
      * Creates a bean.
-     * 
+     *
      * @param <T> The type of the bean
      * @param <X> The type of the producer
      * @param attributes The bean attributes
@@ -450,13 +451,14 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
      * @return The bean
      */
     @Override
-    public <T, X> Bean<T> createBean(BeanAttributes<T> attributes, Class<X> beanClass, ProducerFactory<X> producerFactory) {
+    public <T, X> Bean<T> createBean(
+            BeanAttributes<T> attributes, Class<X> beanClass, ProducerFactory<X> producerFactory) {
         throw new UnsupportedOperationException("Not implemented");
     }
 
     /**
      * Gets a producer factory for a field.
-     * 
+     *
      * @param <X> The type of the bean containing the producer field
      * @param field The field
      * @param declaringBean The bean declaring the producer field
@@ -469,7 +471,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Creates an injection point.
-     * 
+     *
      * @param field The field
      * @return The injection point
      */
@@ -480,7 +482,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Creates an injection point.
-     * 
+     *
      * @param parameter The parameter
      * @return The injection point
      */
@@ -491,7 +493,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets a producer factory for a method.
-     * 
+     *
      * @param <X> The type of the bean containing the producer method
      * @param method The method
      * @param declaringBean The bean declaring the producer method
@@ -504,7 +506,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets an extension.
-     * 
+     *
      * @param <T> The type of the extension
      * @param extensionClass The extension class
      * @return The extension
@@ -516,7 +518,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets the contexts for a scope type.
-     * 
+     *
      * @param scopeType The scope type
      * @return The contexts
      */
@@ -527,7 +529,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets the event object.
-     * 
+     *
      * @return The event object
      */
     @Override
@@ -570,7 +572,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Creates an instance.
-     * 
+     *
      * @return The instance
      */
     @Override
@@ -631,7 +633,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Gets the EL resolver.
-     * 
+     *
      * @return The EL resolver
      * @deprecated This method is deprecated in Jakarta CDI 4.0
      */
@@ -670,7 +672,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
 
     /**
      * Wraps an expression factory.
-     * 
+     *
      * @param expressionFactory The expression factory
      * @return The wrapped expression factory
      * @deprecated This method is deprecated in Jakarta CDI 4.0
@@ -682,5 +684,4 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
         // Simply return the provided expression factory without wrapping it
         return expressionFactory;
     }
-
 }

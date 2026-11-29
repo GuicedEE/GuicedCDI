@@ -16,7 +16,6 @@ public class TestGuiceCDIBeanManagerTest {
 
     private static Injector injector;
 
-
     /**
      * A test module that binds the TestBean with a qualifier.
      */
@@ -37,11 +36,13 @@ public class TestGuiceCDIBeanManagerTest {
     @Test
     public void testGetBean() {
         // Get the bean manager directly from the injector
-        TestGuiceCDIBeanManagerWithInjector beanManager = injector.getInstance(TestGuiceCDIBeanManagerWithInjector.class);
+        TestGuiceCDIBeanManagerWithInjector beanManager =
+                injector.getInstance(TestGuiceCDIBeanManagerWithInjector.class);
         assertNotNull(beanManager, "Bean manager should not be null");
 
         // Get a bean through the bean manager
-        TestGuiceCDIBeanManagerWithInjector beanFromManager = beanManager.getBean(TestGuiceCDIBeanManagerWithInjector.class);
+        TestGuiceCDIBeanManagerWithInjector beanFromManager =
+                beanManager.getBean(TestGuiceCDIBeanManagerWithInjector.class);
         assertNotNull(beanFromManager, "Bean from manager should not be null");
         assertSame(beanManager, beanFromManager, "Bean manager instances should be the same");
     }
@@ -49,7 +50,8 @@ public class TestGuiceCDIBeanManagerTest {
     @Test
     public void testGetBeanWithQualifier() {
         // Get the bean manager directly from the injector
-        TestGuiceCDIBeanManagerWithInjector beanManager = injector.getInstance(TestGuiceCDIBeanManagerWithInjector.class);
+        TestGuiceCDIBeanManagerWithInjector beanManager =
+                injector.getInstance(TestGuiceCDIBeanManagerWithInjector.class);
         assertNotNull(beanManager, "Bean manager should not be null");
 
         // Get a bean with a qualifier through the bean manager
@@ -61,7 +63,8 @@ public class TestGuiceCDIBeanManagerTest {
     @Test
     public void testContainsBean() {
         // Get the bean manager directly from the injector
-        TestGuiceCDIBeanManagerWithInjector beanManager = injector.getInstance(TestGuiceCDIBeanManagerWithInjector.class);
+        TestGuiceCDIBeanManagerWithInjector beanManager =
+                injector.getInstance(TestGuiceCDIBeanManagerWithInjector.class);
         assertNotNull(beanManager, "Bean manager should not be null");
 
         // Check if a bean exists through the bean manager

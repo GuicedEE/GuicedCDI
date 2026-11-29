@@ -19,35 +19,34 @@ import java.util.*;
 /**
  * A CDI bean manager implementation that uses Google Guice as the underlying dependency injection framework.
  * This class provides a bridge between CDI-style bean management and Guice's dependency injection.
- * 
+ *
  * This implementation uses the IGuiceContext to get instances of beans, which is the recommended
  * approach in the Guiced framework.
- * 
+ *
  * Usage:
  * 1. Inject this class into your components:
  *    {@code @Inject private GuiceCDIBeanManager beanManager;}
- * 
+ *
  * 2. Use it to get instances of beans:
  *    {@code MyBean bean = beanManager.getBean(MyBean.class);}
- * 
+ *
  * 3. Use it with qualifiers:
  *    {@code MyBean bean = beanManager.getBean(MyBean.class, "qualifier");}
  *    or
  *    {@code MyBean bean = beanManager.getBean(MyBean.class, qualifierAnnotation);}
- * 
+ *
  * 4. Check if a bean exists:
  *    {@code boolean exists = beanManager.containsBean(MyBean.class);}
- * 
+ *
  * This class is registered as a Guice singleton by the GuiceCDIModule.
  * The GuiceCDIBeanManagerAdapter class implements the Jakarta CDI BeanManager interface
  * and delegates to this class to provide compatibility with Jakarta CDI.
  */
 @Singleton
-public class GuiceCDIBeanManager
-{
+public class GuiceCDIBeanManager {
     /**
      * Gets an instance of the specified type.
-     * 
+     *
      * @param <T> The type of the bean
      * @param beanType The class of the bean
      * @return An instance of the bean
@@ -58,7 +57,7 @@ public class GuiceCDIBeanManager
 
     /**
      * Gets an instance of the specified type with the specified qualifier.
-     * 
+     *
      * @param <T> The type of the bean
      * @param beanType The class of the bean
      * @param qualifier The qualifier annotation
@@ -70,7 +69,7 @@ public class GuiceCDIBeanManager
 
     /**
      * Gets an instance of the specified type with the specified qualifier annotation.
-     * 
+     *
      * @param <T> The type of the bean
      * @param beanType The class of the bean
      * @param qualifier The qualifier annotation
@@ -82,7 +81,7 @@ public class GuiceCDIBeanManager
 
     /**
      * Gets all instances of the specified type.
-     * 
+     *
      * @param <T> The type of the bean
      * @param beanType The class of the bean
      * @return A set of instances of the bean
@@ -95,11 +94,11 @@ public class GuiceCDIBeanManager
 
     /**
      * Checks if a bean of the specified type exists.
-     * 
+     *
      * @param <T> The type of the bean
      * @param beanType The class of the bean
      * @return true if a bean of the specified type exists, false otherwise
-     * 
+     *
      * Note: When using Guice as the CDI provider, this method always returns true
      * because Guice can create just-in-time bindings for classes with injectable
      * constructors, even if they're not explicitly bound in the injector.

@@ -20,4 +20,3 @@ public class SharedTestModule extends AbstractModule implements IGuiceModule<Sha
         return 10;
     }
 }
-

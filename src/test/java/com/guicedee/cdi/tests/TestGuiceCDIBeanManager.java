@@ -26,7 +26,7 @@ public class TestGuiceCDIBeanManager {
 
     /**
      * Gets an instance of the specified type.
-     * 
+     *
      * @param <T> The type of the bean
      * @param beanType The class of the bean
      * @return An instance of the bean
@@ -37,7 +37,7 @@ public class TestGuiceCDIBeanManager {
 
     /**
      * Gets an instance of the specified type with the specified qualifier.
-     * 
+     *
      * @param <T> The type of the bean
      * @param beanType The class of the bean
      * @param qualifier The qualifier annotation
@@ -49,7 +49,7 @@ public class TestGuiceCDIBeanManager {
 
     /**
      * Gets an instance of the specified type with the specified qualifier annotation.
-     * 
+     *
      * @param <T> The type of the bean
      * @param beanType The class of the bean
      * @param qualifier The qualifier annotation
@@ -61,7 +61,7 @@ public class TestGuiceCDIBeanManager {
 
     /**
      * Gets all instances of the specified type.
-     * 
+     *
      * @param <T> The type of the bean
      * @param beanType The class of the bean
      * @return A set of instances of the bean
@@ -74,7 +74,7 @@ public class TestGuiceCDIBeanManager {
 
     /**
      * Checks if a bean of the specified type exists.
-     * 
+     *
      * @param <T> The type of the bean
      * @param beanType The class of the bean
      * @return true if a bean of the specified type exists, false otherwise

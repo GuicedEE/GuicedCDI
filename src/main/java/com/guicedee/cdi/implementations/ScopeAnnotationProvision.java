@@ -12,20 +12,14 @@ import java.util.List;
  * enabling {@code bindScope()} for annotations like {@code @Singleton}
  * and {@code @ApplicationScoped}.
  */
-public class ScopeAnnotationProvision implements ScopeAnnotationProvider
-{
+public class ScopeAnnotationProvision implements ScopeAnnotationProvider {
     /**
      * Returns the Jakarta CDI scope meta-annotation types.
      *
      * @return The list of scope annotation marker types
      */
     @Override
-    public List<Class<? extends Annotation>> getScopeAnnotations()
-    {
-        return List.of(
-                jakarta.inject.Scope.class,
-                jakarta.enterprise.context.NormalScope.class
-        );
+    public List<Class<? extends Annotation>> getScopeAnnotations() {
+        return List.of(jakarta.inject.Scope.class, jakarta.enterprise.context.NormalScope.class);
     }
 }
-

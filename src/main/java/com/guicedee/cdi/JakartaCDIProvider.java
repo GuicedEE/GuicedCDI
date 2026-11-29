@@ -8,10 +8,10 @@ import jakarta.enterprise.inject.spi.CDIProvider;
  * This class is used to bridge between Jakarta CDI and Guiced's CDI implementation.
  */
 public class JakartaCDIProvider implements CDIProvider {
-    
+
     /**
      * Gets the CDI instance.
-     * 
+     *
      * @return The CDI instance
      */
     @Override

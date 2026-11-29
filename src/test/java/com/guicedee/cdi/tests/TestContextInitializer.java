@@ -10,8 +10,7 @@ public final class TestContextInitializer {
 
     private static volatile boolean initialized = false;
 
-    private TestContextInitializer() {
-    }
+    private TestContextInitializer() {}
 
     /**
      * Initializes the IGuiceContext if it hasn't been initialized yet.
@@ -26,4 +25,3 @@ public final class TestContextInitializer {
         }
     }
 }
-

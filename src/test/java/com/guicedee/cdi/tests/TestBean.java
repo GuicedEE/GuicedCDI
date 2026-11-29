@@ -14,4 +14,3 @@ public class TestBean {
         return name;
     }
 }
-

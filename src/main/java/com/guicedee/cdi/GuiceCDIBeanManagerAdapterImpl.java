@@ -24,7 +24,7 @@ public class GuiceCDIBeanManagerAdapterImpl extends GuiceCDIBeanManagerAdapter {
 
     /**
      * Checks if a bean matches the required type and qualifiers.
-     * 
+     *
      * @param beanTypes The bean types
      * @param beanQualifiers The bean qualifiers
      * @param requiredType The required type
@@ -32,14 +32,18 @@ public class GuiceCDIBeanManagerAdapterImpl extends GuiceCDIBeanManagerAdapter {
      * @return true if the bean matches, false otherwise
      */
     @Override
-    public boolean isMatchingBean(Set<Type> beanTypes, Set<Annotation> beanQualifiers, Type requiredType, Set<Annotation> requiredQualifiers) {
+    public boolean isMatchingBean(
+            Set<Type> beanTypes,
+            Set<Annotation> beanQualifiers,
+            Type requiredType,
+            Set<Annotation> requiredQualifiers) {
         // Simple implementation that always returns false
         return false;
     }
 
     /**
      * Checks if an event matches the required type and qualifiers.
-     * 
+     *
      * @param eventType The event type
      * @param eventQualifiers The event qualifiers
      * @param observedEventType The observed event type
@@ -47,7 +51,11 @@ public class GuiceCDIBeanManagerAdapterImpl extends GuiceCDIBeanManagerAdapter {
      * @return true if the event matches, false otherwise
      */
     @Override
-    public boolean isMatchingEvent(Type eventType, Set<Annotation> eventQualifiers, Type observedEventType, Set<Annotation> observedEventQualifiers) {
+    public boolean isMatchingEvent(
+            Type eventType,
+            Set<Annotation> eventQualifiers,
+            Type observedEventType,
+            Set<Annotation> observedEventQualifiers) {
         // Simple implementation that always returns false
         return false;
     }
