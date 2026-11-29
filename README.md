@@ -29,7 +29,7 @@ Built on [Google Guice](https://github.com/google/guice) · [Jakarta CDI](https:
 <summary>Gradle (Kotlin DSL)</summary>
 
 ```kotlin
-implementation("guiced.net:cdi:2.6.0")
+implementation("guiced.net:cdi:2.7.0-SNAPSHOT")
 ```
 </details>
 
