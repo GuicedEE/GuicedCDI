@@ -14,8 +14,8 @@ import java.util.Iterator;
 import java.util.Set;
 
 /**
- * A minimal implementation of Jakarta CDI that delegates to GuicedEE's CDI implementation.
- * This class is used to bridge between Jakarta CDI and GuicedEE's CDI implementation.
+ * A minimal implementation of Jakarta CDI that delegates to Guiced's CDI implementation.
+ * This class is used to bridge between Jakarta CDI and Guiced's CDI implementation.
  */
 public class GuicedCDI extends CDI<Object> {
 

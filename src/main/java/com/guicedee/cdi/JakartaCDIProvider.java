@@ -4,8 +4,8 @@ import jakarta.enterprise.inject.spi.CDI;
 import jakarta.enterprise.inject.spi.CDIProvider;
 
 /**
- * Implementation of Jakarta CDIProvider that provides access to the GuicedEE CDI implementation.
- * This class is used to bridge between Jakarta CDI and GuicedEE's CDI implementation.
+ * Implementation of Jakarta CDIProvider that provides access to the Guiced CDI implementation.
+ * This class is used to bridge between Jakarta CDI and Guiced's CDI implementation.
  */
 public class JakartaCDIProvider implements CDIProvider {
     

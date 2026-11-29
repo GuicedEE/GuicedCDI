@@ -1,4 +1,4 @@
-name: GuicedEE CDI
+name: Guiced CDI
 on:
   workflow_dispatch:
     inputs:

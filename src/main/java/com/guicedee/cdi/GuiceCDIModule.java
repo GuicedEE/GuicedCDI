@@ -9,7 +9,7 @@ import jakarta.enterprise.inject.spi.CDI;
  * A Guice module that registers the CDI bean manager.
  * This module is responsible for making the GuiceCDIBeanManager available for injection.
  * 
- * This module is automatically loaded by the GuicedEE framework through the ServiceLoader mechanism,
+ * This module is automatically loaded by the Guiced framework through the ServiceLoader mechanism,
  * as it is registered as a provider of IGuiceModule in the module-info.java file.
  * 
  * The GuiceCDIBeanManager is registered as a singleton, so the same instance will be injected

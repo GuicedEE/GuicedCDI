@@ -1,6 +1,6 @@
-# GuicedEE CDI
+# Guiced CDI
 
-> **⚠️ Migration & Compatibility Module** — This module is **not** part of the GuicedEE foundation. It exists solely to assist projects migrating from Jakarta CDI-based frameworks to the native Guice-first model. New projects should use Google Guice annotations and APIs directly. GuicedEE's foundation is **Guice**, not CDI.
+> **⚠️ Migration & Compatibility Module** — This module is **not** part of the Guiced foundation. It exists solely to assist projects migrating from Jakarta CDI-based frameworks to the native Guice-first model. New projects should use Google Guice annotations and APIs directly. Guiced's foundation is **Guice**, not CDI.
 
 [![Build](https://github.com/GuicedEE/GuicedCDI/actions/workflows/build.yml/badge.svg)](https://github.com/GuicedEE/Guiced-CDI/actions/workflows/build.yml)
 [![Maven Central](https://img.shields.io/maven-central/v/guiced.net/cdi)](https://central.sonatype.com/artifact/guiced.net/cdi)
@@ -9,7 +9,7 @@
 ![Java 25+](https://img.shields.io/badge/Java-25%2B-green)
 ![Guice 7](https://img.shields.io/badge/Guice-7%2B-green)
 
-Lightweight **Jakarta CDI compatibility bridge** for [GuicedEE](https://github.com/GuicedEE) applications **migrating from CDI-based frameworks**.
+Lightweight **Jakarta CDI compatibility bridge** for [Guiced](https://github.com/GuicedEE) applications **migrating from CDI-based frameworks**.
 Maps CDI annotations (`@Inject`, `@Named`, `@ApplicationScoped`, `@Qualifier`) to their Guice equivalents, provides a `BeanManager` adapter backed by the Guice injector, and registers itself as the Jakarta `CDIProvider` — so existing CDI-annotated code runs seamlessly inside a Guice-managed container during migration.
 
 > **For new projects:** Use Google Guice annotations (`com.google.inject.Inject`, `@Singleton`, `@Provides`, etc.) directly. This module is intended as a transitional bridge, not a permanent dependency.
@@ -82,7 +82,7 @@ module my.app {
 }
 ```
 
-**Step 5** — Bootstrap GuicedEE:
+**Step 5** — Bootstrap Guiced:
 
 ```java
 IGuiceContext.registerModuleForScanning.add("my.app");

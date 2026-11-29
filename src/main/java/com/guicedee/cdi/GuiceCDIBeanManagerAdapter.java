@@ -19,7 +19,7 @@ import java.util.*;
 
 /**
  * An adapter that implements the Jakarta CDI BeanManager interface and delegates to GuiceCDIBeanManager.
- * This class is used to bridge between Jakarta CDI and GuicedEE's CDI implementation.
+ * This class is used to bridge between Jakarta CDI and Guiced's CDI implementation.
  * 
  * This is an abstract class that implements only the key methods of the BeanManager interface.
  * The remaining methods are left as abstract or throw UnsupportedOperationException.

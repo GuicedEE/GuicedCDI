@@ -21,7 +21,7 @@ import java.util.*;
  * This class provides a bridge between CDI-style bean management and Guice's dependency injection.
  * 
  * This implementation uses the IGuiceContext to get instances of beans, which is the recommended
- * approach in the GuicedEE framework.
+ * approach in the Guiced framework.
  * 
  * Usage:
  * 1. Inject this class into your components:
