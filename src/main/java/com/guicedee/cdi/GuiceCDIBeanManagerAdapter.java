@@ -317,7 +317,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
      */
     @Override
     public boolean isInterceptorBinding(Class<? extends Annotation> annotationType) {
-        return false;
+        return annotationType.isAnnotationPresent(jakarta.interceptor.InterceptorBinding.class);
     }
 
     /**
