@@ -8,6 +8,7 @@ import com.google.inject.name.Names;
 import com.guicedee.cdi.GuiceCDIBeanManager;
 import com.guicedee.cdi.GuiceCDIModule;
 import com.guicedee.cdi.ICDIProvider;
+import jakarta.enterprise.context.Dependent;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -36,6 +37,15 @@ public class DirectCDITest {
     public static void setup() {
         // Create the injector directly
         injector = Guice.createInjector(new TestModule());
+    }
+
+    @Dependent
+    public static class DependentBean {}
+
+    @Test
+    public void dependentScopeCreatesAnInstancePerLookup() {
+        assertSame(com.google.inject.Scopes.NO_SCOPE, injector.getScopeBindings().get(Dependent.class));
+        assertNotSame(injector.getInstance(DependentBean.class), injector.getInstance(DependentBean.class));
     }
 
     @Test

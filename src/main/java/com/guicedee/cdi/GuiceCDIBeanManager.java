@@ -1,8 +1,15 @@
 package com.guicedee.cdi;
 
 import com.google.inject.Key;
+import com.google.inject.Binding;
+import com.google.inject.Injector;
 import com.google.inject.Singleton;
 import com.google.inject.name.Names;
+import com.google.inject.spi.BindingScopingVisitor;
+import com.google.inject.spi.DefaultBindingScopingVisitor;
+import com.google.inject.spi.LinkedKeyBinding;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.context.RequestScoped;
 import com.guicedee.client.IGuiceContext;
 import jakarta.el.ELResolver;
 import jakarta.el.ExpressionFactory;
@@ -13,7 +20,7 @@ import jakarta.enterprise.inject.spi.*;
 import jakarta.enterprise.util.TypeLiteral;
 
 import java.lang.annotation.Annotation;
-import java.lang.reflect.Type;
+import java.lang.reflect.*;
 import java.util.*;
 
 /**
@@ -44,6 +51,78 @@ import java.util.*;
  */
 @Singleton
 public class GuiceCDIBeanManager {
+    private final Injector injector;
+
+    public GuiceCDIBeanManager() { this(null); }
+
+    @com.google.inject.Inject
+    public GuiceCDIBeanManager(Injector injector) { this.injector = injector; }
+
+    CdiLifecycle lifecycle() {
+        var binding = injector == null ? null : injector.getExistingBinding(Key.get(CdiLifecycle.class));
+        return binding == null ? null : binding.getProvider().get();
+    }
+
+    CdiNormalContext normalContext(Class<? extends Annotation> scope) {
+        if (scope == RequestScoped.class) return getBean(CdiRequestContext.class);
+        if (scope == ApplicationScoped.class) return getBean(CdiApplicationContext.class);
+        return null;
+    }
+
+    boolean isDependentArgument(Key<?> key) {
+        var binding = injector.getExistingBinding(key);
+        return binding == null || CdiLifecycle.dependent(scopedBinding(binding));
+    }
+
+    // Follow an unscoped Guice alias to the binding which actually owns the target.
+    Binding<?> scopedBinding(Binding<?> binding) {
+        while (binding instanceof LinkedKeyBinding<?> link
+                && binding.acceptScopingVisitor(UNSCOPED))
+            binding = injector.getBinding(link.getLinkedKey());
+        return binding;
+    }
+
+    private static final BindingScopingVisitor<Boolean> UNSCOPED =
+            new DefaultBindingScopingVisitor<>() {
+                @Override public Boolean visitNoScoping() { return true; }
+                @Override protected Boolean visitOther() { return false; }
+            };
+
+    void destroyInstance(Bean<?> bean, Object instance) {
+        var context = normalContext(bean.getScope());
+        if (context != null) {
+            if (CdiClientProxy.isProxy(instance) && context.owns(bean, instance)) {
+                context.destroy(bean);
+                return;
+            }
+            context.forget(bean, instance);
+        }
+        var lifecycle = getBean(CdiLifecycle.class);
+        lifecycle.destroy(lifecycle.target(CdiNormalContext.key(bean), instance));
+    }
+
+    Binding<?> explicitBinding(Type type, Set<Annotation> qualifiers) {
+        if (injector == null || hasTypeVariable(type)) return null;
+        var keys = qualifiers.stream().filter(q -> !(q instanceof jakarta.enterprise.inject.Any)
+                && !(q instanceof jakarta.enterprise.inject.Default)).toList();
+        if (keys.size() > 1) return null;
+        Key<?> key = keys.isEmpty() ? Key.get(type) : Key.get(type, keys.getFirst());
+        for (var owner = injector; owner != null; owner = owner.getParent()) {
+            var binding = owner.getBindings().get(key);
+            if (binding != null) return binding;
+        }
+        return null;
+    }
+
+    static boolean hasTypeVariable(Type type) {
+        if (type instanceof GenericArrayType a) return hasTypeVariable(a.getGenericComponentType());
+        if (type instanceof WildcardType w) return Arrays.stream(w.getUpperBounds()).anyMatch(GuiceCDIBeanManager::hasTypeVariable)
+                || Arrays.stream(w.getLowerBounds()).anyMatch(GuiceCDIBeanManager::hasTypeVariable);
+        if (type instanceof ParameterizedType p) return Arrays.stream(p.getActualTypeArguments()).anyMatch(GuiceCDIBeanManager::hasTypeVariable)
+                || p.getOwnerType() != null && hasTypeVariable(p.getOwnerType());
+        return type instanceof TypeVariable<?>;
+    }
+
     /**
      * Gets an instance of the specified type.
      *
@@ -52,7 +131,7 @@ public class GuiceCDIBeanManager {
      * @return An instance of the bean
      */
     public <T> T getBean(Class<T> beanType) {
-        return IGuiceContext.get(beanType);
+        return injector == null ? IGuiceContext.get(beanType) : injector.getInstance(beanType);
     }
 
     /**
@@ -64,7 +143,7 @@ public class GuiceCDIBeanManager {
      * @return An instance of the bean
      */
     public <T> T getBean(Class<T> beanType, String qualifier) {
-        return IGuiceContext.get(Key.get(beanType, Names.named(qualifier)));
+        return getBean(beanType, Names.named(qualifier));
     }
 
     /**
@@ -76,7 +155,8 @@ public class GuiceCDIBeanManager {
      * @return An instance of the bean
      */
     public <T> T getBean(Class<T> beanType, Annotation qualifier) {
-        return IGuiceContext.get(Key.get(beanType, qualifier));
+        var key = Key.get(beanType, qualifier);
+        return injector == null ? IGuiceContext.get(key) : injector.getInstance(key);
     }
 
     /**

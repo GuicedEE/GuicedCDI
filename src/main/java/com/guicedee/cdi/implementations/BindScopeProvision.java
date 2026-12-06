@@ -3,20 +3,23 @@ package com.guicedee.cdi.implementations;
 import com.google.inject.gee.BindScopeProvider;
 import com.google.inject.Binder;
 
+import static com.google.inject.Scopes.NO_SCOPE;
 import static com.google.inject.Scopes.SINGLETON;
 
 /**
- * Registers CDI scope annotations with Guice's singleton scope.
+ * Maps CDI scope annotations to the corresponding Guice scopes.
  */
 public class BindScopeProvision implements BindScopeProvider {
     /**
-     * Binds CDI scope annotations to Guice's singleton scope.
+     * Registers the built-in scope bindings.
      *
      * @param binder The Guice binder to configure
      */
     @Override
     public void bindScope(Binder binder) {
+        com.guicedee.cdi.CdiRequestContext.configure(binder);
         binder.bindScope(jakarta.inject.Singleton.class, SINGLETON);
-        binder.bindScope(jakarta.enterprise.context.ApplicationScoped.class, SINGLETON);
+        com.guicedee.cdi.CdiApplicationContext.configure(binder);
+        binder.bindScope(jakarta.enterprise.context.Dependent.class, NO_SCOPE);
     }
 }

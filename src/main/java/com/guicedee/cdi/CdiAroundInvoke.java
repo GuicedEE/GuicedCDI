@@ -12,6 +12,7 @@ import org.aopalliance.intercept.MethodInvocation;
 import java.lang.annotation.Annotation;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Executable;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -66,16 +67,37 @@ public final class CdiAroundInvoke {
         var type = required.annotationType();
         Annotation actual = method.getAnnotation(type);
         if (actual == null) actual = bean.getAnnotation(type);
-        if (actual == null) return false;
+        return equivalent(required, actual);
+    }
+
+    static boolean equivalent(Annotation required, Annotation actual) {
+        var type = required.annotationType();
+        if (actual == null || type != actual.annotationType()) return false;
         for (Method member : type.getDeclaredMethods()) {
             if (member.isAnnotationPresent(Nonbinding.class)) continue;
             try {
+                if (!member.canAccess(required)) member.setAccessible(true);
                 if (!Objects.deepEquals(member.invoke(required), member.invoke(actual))) return false;
             } catch (ReflectiveOperationException failure) {
                 throw new IllegalArgumentException("Cannot read interceptor binding " + member, failure);
             }
         }
         return true;
+    }
+
+    static void replaceParameters(Executable member, Object[] arguments, Object[] parameters) {
+        Class<?>[] types = member.getParameterTypes();
+        if (parameters == null || parameters.length != types.length) {
+            throw new IllegalArgumentException("Wrong parameter count for " + member);
+        }
+        for (int index = 0; index < types.length; index++) {
+            Class<?> type = types[index];
+            Class<?> boxed = type.isPrimitive() ? MethodType.methodType(type).wrap().returnType() : type;
+            if (parameters[index] == null ? type.isPrimitive() : !boxed.isInstance(parameters[index])) {
+                throw new IllegalArgumentException("Invalid parameter " + index + " for " + member);
+            }
+        }
+        System.arraycopy(parameters, 0, arguments, 0, parameters.length);
     }
 
     private static final class Context implements InvocationContext {
@@ -110,18 +132,7 @@ public final class CdiAroundInvoke {
 
         @Override
         public void setParameters(Object[] parameters) {
-            Class<?>[] types = getMethod().getParameterTypes();
-            if (parameters == null || parameters.length != types.length) {
-                throw new IllegalArgumentException("Wrong parameter count for " + getMethod());
-            }
-            for (int index = 0; index < types.length; index++) {
-                Class<?> type = types[index];
-                Class<?> boxed = type.isPrimitive() ? MethodType.methodType(type).wrap().returnType() : type;
-                if (parameters[index] == null ? type.isPrimitive() : !boxed.isInstance(parameters[index])) {
-                    throw new IllegalArgumentException("Invalid parameter " + index + " for " + getMethod());
-                }
-            }
-            System.arraycopy(parameters, 0, invocation.getArguments(), 0, parameters.length);
+            replaceParameters(getMethod(), invocation.getArguments(), parameters);
         }
 
         @Override

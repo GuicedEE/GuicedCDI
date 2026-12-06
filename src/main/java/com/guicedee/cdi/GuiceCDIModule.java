@@ -3,10 +3,18 @@ package com.guicedee.cdi;
 import com.google.inject.AbstractModule;
 import com.google.inject.Singleton;
 import com.guicedee.client.services.lifecycle.IGuiceModule;
+import jakarta.enterprise.inject.Any;
+import jakarta.enterprise.inject.Default;
+import jakarta.enterprise.inject.spi.BeanContainer;
+import jakarta.enterprise.inject.spi.BeanManager;
 import jakarta.enterprise.inject.spi.CDI;
+import com.guicedee.client.services.IGuiceConfig;
+import com.guicedee.client.services.lifecycle.IGuiceConfigurator;
+import com.guicedee.client.utils.Discovery;
 
 /**
- * A Guice module that registers the CDI bean manager.
+ * Binds CDI container services, typed Instance injection points and discovered producer methods and fields.
+ * Priority-enabled Jakarta interceptors use Guice constructor interception and method AOP.
  * This module is responsible for making the GuiceCDIBeanManager available for injection.
  *
  * This module is automatically loaded by the Guiced framework through the ServiceLoader mechanism,
@@ -23,7 +31,16 @@ import jakarta.enterprise.inject.spi.CDI;
  *
  * {@code @Inject private GuiceCDIBeanManager beanManager;}
  */
-public class GuiceCDIModule extends AbstractModule implements IGuiceModule<GuiceCDIModule> {
+public class GuiceCDIModule extends AbstractModule implements IGuiceModule<GuiceCDIModule>, IGuiceConfigurator<GuiceCDIModule> {
+
+    @Override
+    public IGuiceConfig<?> configure(IGuiceConfig<?> config) {
+        if (!Discovery.isSpiOnly()) {
+            config.setAnnotationScanning(true).setFieldInfo(true).setMethodInfo(true)
+                    .setIgnoreClassVisibility(true).setIgnoreFieldVisibility(true).setIgnoreMethodVisibility(true);
+        }
+        return config;
+    }
 
     @Override
     protected void configure() {
@@ -32,7 +49,12 @@ public class GuiceCDIModule extends AbstractModule implements IGuiceModule<Guice
 
         // Bind the concrete implementation of GuiceCDIBeanManagerAdapter
         bind(GuiceCDIBeanManagerAdapterImpl.class).in(Singleton.class);
-        bind(jakarta.enterprise.inject.spi.BeanManager.class).to(GuiceCDIBeanManagerAdapterImpl.class);
+        bindContainerApi(BeanManager.class);
+        bindContainerApi(BeanContainer.class);
+        new InstanceBindings(binder()).configure();
+        ProducerMethods.configure(binder());
+        CdiObservers.configure(binder());
+        CdiInterceptors.configure(binder());
 
         bind(JakartaCDIProvider.class).in(Singleton.class);
         // Set the Jakarta CDI provider to use our Guice implementation
@@ -41,6 +63,12 @@ public class GuiceCDIModule extends AbstractModule implements IGuiceModule<Guice
         } catch (IllegalStateException e) {
             // Provider already set, ignore
         }
+    }
+
+    private void bindContainerApi(Class<? super BeanManager> api) {
+        bind(api).to(GuiceCDIBeanManagerAdapterImpl.class);
+        bind(api).annotatedWith(Default.class).to(GuiceCDIBeanManagerAdapterImpl.class);
+        bind(api).annotatedWith(Any.class).to(GuiceCDIBeanManagerAdapterImpl.class);
     }
 
     @Override

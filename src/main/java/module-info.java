@@ -13,10 +13,15 @@ module com.guicedee.cdi {
     requires jakarta.cdi;
     requires jakarta.el;
 
+    provides com.guicedee.client.services.lifecycle.IOnCallScopeExit with com.guicedee.cdi.CdiRequestContext.OnExit;
     provides ICDIProvider with
             GuiceCDIProviderImpl;
+    provides com.guicedee.client.services.lifecycle.IGuiceConfigurator with GuiceCDIModule;
+    provides com.guicedee.client.services.lifecycle.IGuicePreDestroy with com.guicedee.cdi.CdiPreDestroy;
     provides IGuiceModule with
             GuiceCDIModule;
+    provides com.google.inject.gee.ProviderAdapter with
+            JakartaProviderAdapter;
     provides BindScopeProvider with
             BindScopeProvision;
     provides InjectionPointProvider with

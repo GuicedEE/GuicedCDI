@@ -2,7 +2,6 @@ package com.guicedee.cdi;
 
 import com.google.inject.Singleton;
 import com.guicedee.client.IGuiceContext;
-import jakarta.enterprise.inject.spi.Bean;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
@@ -19,26 +18,12 @@ public class GuiceCDIBeanManagerAdapterImpl extends GuiceCDIBeanManagerAdapter {
      * Constructs a new GuiceCDIBeanManagerAdapterImpl.
      */
     public GuiceCDIBeanManagerAdapterImpl() {
-        super(IGuiceContext.get(GuiceCDIBeanManager.class));
+        this(IGuiceContext.get(GuiceCDIBeanManager.class));
     }
 
-    /**
-     * Checks if a bean matches the required type and qualifiers.
-     *
-     * @param beanTypes The bean types
-     * @param beanQualifiers The bean qualifiers
-     * @param requiredType The required type
-     * @param requiredQualifiers The required qualifiers
-     * @return true if the bean matches, false otherwise
-     */
-    @Override
-    public boolean isMatchingBean(
-            Set<Type> beanTypes,
-            Set<Annotation> beanQualifiers,
-            Type requiredType,
-            Set<Annotation> requiredQualifiers) {
-        // Simple implementation that always returns false
-        return false;
+    @com.google.inject.Inject
+    public GuiceCDIBeanManagerAdapterImpl(GuiceCDIBeanManager manager) {
+        super(manager);
     }
 
     /**
@@ -56,7 +41,6 @@ public class GuiceCDIBeanManagerAdapterImpl extends GuiceCDIBeanManagerAdapter {
             Set<Annotation> eventQualifiers,
             Type observedEventType,
             Set<Annotation> observedEventQualifiers) {
-        // Simple implementation that always returns false
-        return false;
+        return CdiCallbackMethod.matches(eventType, eventQualifiers, observedEventType, observedEventQualifiers);
     }
 }
