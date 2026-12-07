@@ -8,10 +8,12 @@ import jakarta.enterprise.lang.model.declarations.*;
 import jakarta.enterprise.lang.model.types.*;
 
 import java.lang.annotation.Annotation;
+import java.lang.annotation.Inherited;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.AnnotatedParameterizedType;
 import java.lang.reflect.AnnotatedArrayType;
 import java.lang.reflect.AnnotatedType;
+import java.lang.reflect.AnnotatedWildcardType;
 import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
@@ -22,6 +24,7 @@ import java.lang.reflect.Parameter;
 import java.lang.reflect.RecordComponent;
 import java.util.*;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /** Reflective language model used by the build-compatible extension SPI. */
 final class BceModel {
@@ -57,9 +60,13 @@ final class BceModel {
                     .findFirst().map(AnnotationView::new).orElse(null);
         }
         @Override public <T extends Annotation> Collection<AnnotationInfo> repeatableAnnotation(Class<T> type) {
+            return expandRepeatable(type, javaAnnotations());
+        }
+        static Collection<AnnotationInfo> expandRepeatable(Class<? extends Annotation> type,
+                                                            Collection<Annotation> annotations) {
             var result = new ArrayList<Annotation>();
             var repeatable = type.getAnnotation(java.lang.annotation.Repeatable.class);
-            for (var annotation : javaAnnotations()) {
+            for (var annotation : annotations) {
                 if (annotation.annotationType() == type) result.add(annotation);
                 else if (repeatable != null && annotation.annotationType() == repeatable.value())
                     Collections.addAll(result, (Annotation[]) BceAnnotations.value(annotation, "value"));
@@ -86,6 +93,14 @@ final class BceModel {
     static final class ClassDeclaration extends Declaration<Class<?>> implements ClassInfo {
         ClassDeclaration(Class<?> element) { super(element); }
         Class<?> javaClass() { return element; }
+        @Override Collection<Annotation> javaAnnotations() { return BceDeployment.annotations(element); }
+        @Override public <T extends Annotation> Collection<AnnotationInfo> repeatableAnnotation(Class<T> type) {
+            for (var owner = element; owner != null; owner = owner.getSuperclass()) {
+                var annotations = expandRepeatable(type, BceDeployment.declarationAnnotations(owner));
+                if (!annotations.isEmpty() || !BceDeployment.has(type, Inherited.class)) return annotations;
+            }
+            return List.of();
+        }
         @Override public String name() { return element.getName(); }
         @Override public String simpleName() { return element.getSimpleName(); }
         @Override public PackageInfo packageInfo() { return new PackageDeclaration(element.getPackage()); }
@@ -111,12 +126,27 @@ final class BceModel {
                     .<MethodInfo>map(MethodDeclaration::new).toList();
         }
         @Override public Collection<MethodInfo> methods() {
-            return Arrays.stream(element.getDeclaredMethods()).filter(m -> !m.isSynthetic())
+            return memberOwners().stream().flatMap(owner -> Arrays.stream(owner.getDeclaredMethods()))
+                    .filter(m -> !m.isSynthetic())
                     .<MethodInfo>map(MethodDeclaration::new).toList();
         }
         @Override public Collection<FieldInfo> fields() {
-            return Arrays.stream(element.getDeclaredFields()).filter(f -> !f.isSynthetic())
+            return memberOwners().stream().flatMap(owner -> Arrays.stream(owner.getDeclaredFields()))
+                    .filter(f -> !f.isSynthetic())
                     .<FieldInfo>map(FieldDeclaration::new).toList();
+        }
+        private Set<Class<?>> memberOwners() {
+            var owners = new LinkedHashSet<Class<?>>();
+            var pending = new ArrayDeque<Class<?>>();
+            pending.add(element);
+            while (!pending.isEmpty()) {
+                var owner = pending.removeFirst();
+                if (!owners.add(owner)) continue;
+                var superclass = owner.getSuperclass();
+                if (superclass != null && superclass != Object.class) pending.addLast(superclass);
+                Collections.addAll(pending, owner.getInterfaces());
+            }
+            return owners;
         }
         @Override public Collection<RecordComponentInfo> recordComponents() {
             return isRecord() ? Arrays.stream(element.getRecordComponents())
@@ -143,13 +173,11 @@ final class BceModel {
 
     static final class MethodDeclaration extends Declaration<Executable> implements MethodInfo {
         MethodDeclaration(Executable element) { super(element); }
-        @Override public String name() { return isConstructor() ? "<init>" : element.getName(); }
+        @Override public String name() { return element.getName(); }
         @Override public List<ParameterInfo> parameters() {
-            return Arrays.stream(element.getParameters()).<ParameterInfo>map(ParameterDeclaration::new).toList();
+            return sourceParameters(element).<ParameterInfo>map(ParameterDeclaration::new).toList();
         }
-        @Override public Type returnType() {
-            return isConstructor() ? type(void.class) : type(((Method) element).getAnnotatedReturnType());
-        }
+        @Override public Type returnType() { return type(element.getAnnotatedReturnType()); }
         @Override public Type receiverType() { return type(element.getAnnotatedReceiverType()); }
         @Override public List<Type> throwsTypes() { return annotatedTypes(element.getAnnotatedExceptionTypes()); }
         @Override public List<TypeVariable> typeParameters() { return variables(element.getTypeParameters()); }
@@ -173,9 +201,35 @@ final class BceModel {
 
     static final class ParameterDeclaration extends Declaration<Parameter> implements ParameterInfo {
         ParameterDeclaration(Parameter element) { super(element); }
-        @Override public String name() { return element.getName(); }
-        @Override public Type type() { return BceModel.type(element.getAnnotatedType()); }
+        @Override public String name() {
+            return element.isNamePresent() || !enumConstructor(element.getDeclaringExecutable())
+                    ? element.getName() : "arg" + enumParameterPosition();
+        }
+        @Override public Type type() {
+            var executable = element.getDeclaringExecutable();
+            if (!enumConstructor(executable)) return BceModel.type(element.getAnnotatedType());
+
+            // Enum constructor descriptors include a name and ordinal. Class files index type
+            // annotations by source parameter, so reflection attaches them two slots too early.
+            int position = enumParameterPosition();
+            var genericTypes = executable.getGenericParameterTypes();
+            var javaType = genericTypes.length == executable.getParameterCount() - 2
+                    ? genericTypes[position] : element.getParameterizedType();
+            return BceModel.type(javaType, executable.getAnnotatedParameterTypes()[position]);
+        }
+        private int enumParameterPosition() {
+            return Arrays.asList(element.getDeclaringExecutable().getParameters()).indexOf(element) - 2;
+        }
         @Override public MethodInfo declaringMethod() { return new MethodDeclaration(element.getDeclaringExecutable()); }
+    }
+
+    private static boolean enumConstructor(Executable executable) {
+        return executable instanceof Constructor<?> && executable.getDeclaringClass().isEnum();
+    }
+
+    static Stream<Parameter> sourceParameters(Executable executable) {
+        return Arrays.stream(executable.getParameters()).skip(enumConstructor(executable) ? 2 : 0)
+                .filter(parameter -> !parameter.isSynthetic());
     }
 
     private static List<TypeVariable> variables(java.lang.reflect.TypeVariable<?>[] variables) {
@@ -255,6 +309,9 @@ final class BceModel {
             super(variable, annotated);
             this.variable = variable;
         }
+        @Override Collection<Annotation> javaAnnotations() {
+            return annotated == null ? List.of(variable.getDeclaredAnnotations()) : super.javaAnnotations();
+        }
         @Override public String name() { return variable.getName(); }
         @Override public List<Type> bounds() { return annotatedTypes(variable.getAnnotatedBounds()); }
     }
@@ -266,10 +323,17 @@ final class BceModel {
             this.wildcard = wildcard;
         }
         @Override public Type upperBound() {
+            if (lowerBound() != null) return null;
+            if (annotated instanceof AnnotatedWildcardType type)
+                return BceModel.type(type.getAnnotatedUpperBounds()[0]);
             var bounds = wildcard.getUpperBounds();
-            return lowerBound() == null && bounds.length != 0 && bounds[0] != Object.class ? type(bounds[0]) : null;
+            return bounds.length == 0 ? null : type(bounds[0]);
         }
         @Override public Type lowerBound() {
+            if (annotated instanceof AnnotatedWildcardType type) {
+                var bounds = type.getAnnotatedLowerBounds();
+                return bounds.length == 0 ? null : BceModel.type(bounds[0]);
+            }
             var bounds = wildcard.getLowerBounds();
             return bounds.length == 0 ? null : type(bounds[0]);
         }

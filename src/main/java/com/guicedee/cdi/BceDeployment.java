@@ -441,7 +441,7 @@ final class BceDeployment {
         @Override MethodConfig self() { return this; }
         @Override public MethodInfo info() { return new BceModel.MethodDeclaration(element); }
         @Override public List<ParameterConfig> parameters() {
-            return Arrays.stream(element.getParameters()).<ParameterConfig>map(ParameterConfiguration::new).toList();
+            return BceModel.sourceParameters(element).<ParameterConfig>map(ParameterConfiguration::new).toList();
         }
     }
 
