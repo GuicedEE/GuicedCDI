@@ -57,6 +57,10 @@ public class ManagedBeanLookupTest {
     @Dependent
     public static class Outside implements Service {}
 
+    public static class QualifiedClient {
+        @Inject @Region(value = "east", comment = "caller") Service service;
+    }
+
     static class GenericClient<T> {
         @Inject Instance<T> defaults;
     }
@@ -333,8 +337,26 @@ public class ManagedBeanLookupTest {
         }
     }
 
+    @Test
+    void resolvesCdiInjectionWhilePreservingAnExactGuiceBinding() throws Exception {
+        String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
+        try {
+            var discovered = Guice.createInjector(new GuiceCDIModule());
+            assertInstanceOf(East.class, discovered.getInstance(QualifiedClient.class).service);
+
+            var field = QualifiedClient.class.getDeclaredField("service");
+            var key = Key.get(Service.class, field.getAnnotation(Region.class));
+            var exact = new Outside();
+            var overridden = Guice.createInjector(new GuiceCDIModule(), binder -> binder.bind(key).toInstance(exact));
+            assertSame(exact, overridden.getInstance(QualifiedClient.class).service);
+        } finally {
+            if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
+            else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
+        }
+    }
+
     public static class Index implements IGuiceDiscovery<Index> {
-        public List<Class<?>> classes() { return List.of(East.class, DefaultService.class, Client.class, LedgerClient.class,
+        public List<Class<?>> classes() { return List.of(East.class, DefaultService.class, Client.class, QualifiedClient.class, LedgerClient.class,
                 NoticeSource.class, OpenNoticeSource.class, NoticeObserver.class, RequestTarget.class,
                 AsyncNoticeSource.class, AsyncNoticeObserver.class,
                 ConstructorInterceptionTest.Subject.class, ConstructorInterceptionTest.RewriteArgument.class,

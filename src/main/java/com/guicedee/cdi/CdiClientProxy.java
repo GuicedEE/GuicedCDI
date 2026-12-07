@@ -79,7 +79,13 @@ public final class CdiClientProxy {
             return System.identityHashCode(self);
         if (method.getName().equals("equals") && method.getParameterCount() == 1 && method.getParameterTypes()[0] == Object.class)
             return self == args[0];
-        Object receiver = target.get();
+        Object receiver;
+        try {
+            receiver = target.get();
+        } catch (com.google.inject.ProvisionException failure) {
+            if (failure.getCause() instanceof jakarta.enterprise.inject.IllegalProductException product) throw product;
+            throw failure;
+        }
         if (!method.canAccess(receiver) && !method.trySetAccessible())
             throw new IllegalAccessException("Open " + method.getDeclaringClass().getPackageName() + " to com.guicedee.cdi for " + method);
         try {

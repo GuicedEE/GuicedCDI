@@ -1,7 +1,6 @@
 package com.guicedee.cdi;
 
 import com.google.inject.Singleton;
-import com.guicedee.client.IGuiceContext;
 import jakarta.el.ELResolver;
 import jakarta.el.ExpressionFactory;
 import jakarta.enterprise.context.spi.Context;
@@ -64,6 +63,15 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
             Set.of(EventMetadata.class), Set.of(Default.Literal.INSTANCE, Any.Literal.INSTANCE),
             (type, bindings) -> observers().currentMetadata(), (bean, unused) -> {});
 
+    private final Bean<?> injectionPointBean = new ProvidedBean<>(new Object(), InjectionPoint.class, Dependent.class,
+            Set.of(InjectionPoint.class, Object.class), Set.of(Default.Literal.INSTANCE, Any.Literal.INSTANCE),
+            (type, bindings) -> currentInjectionPoint(), (bean, unused) -> {});
+
+    private InjectionPoint currentInjectionPoint() {
+        var lifecycle = beanManager.lifecycle();
+        return lifecycle == null ? null : lifecycle.injectionPoint(this, false);
+    }
+
     private synchronized Set<Bean<?>> managedBeans() {
         if (managedBeans == null) managedBeans = ManagedBean.discover(beanManager);
         return managedBeans;
@@ -104,7 +112,9 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
             throw new IllegalArgumentException("Not a bean type of " + bean.getBeanClass() + ": " + beanType);
         var normal = beanManager.normalContext(bean.getScope());
         if (normal != null) {
-            Class<?> view = beanType == Object.class ? bean.getBeanClass() : TypeToken.of(beanType).getRawType();
+            Class<?> view = beanType == Object.class && bean instanceof ProducerBean<?> producer
+                    ? producer.key.getTypeLiteral().getRawType()
+                    : beanType == Object.class ? bean.getBeanClass() : TypeToken.of(beanType).getRawType();
             return normal.reference(bean, view, () -> normalTarget(normal, bean));
         }
         java.util.function.Supplier<Object> factory = () -> bean instanceof ProvidedBean<?> builtin
@@ -112,6 +122,12 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
         if (bean.getScope() == Dependent.class && ctx instanceof CdiCreationalContext<?> creation)
             return creation.create(bean, factory, true);
         return factory.get();
+    }
+
+    Object getReference(Bean<?> bean, Type type, CreationalContext<?> ctx, CdiInjectionPoint site) {
+        var lifecycle = beanManager.lifecycle();
+        if (site == null || lifecycle == null || bean.getScope() != Dependent.class) return getReference(bean, type, ctx);
+        return lifecycle.atInjectionPoint(CdiNormalContext.key(bean), site, () -> getReference(bean, type, ctx));
     }
 
     private <T> T normalTarget(CdiNormalContext context, Bean<T> bean) {
@@ -143,10 +159,9 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
         if (type instanceof ParameterizedType p && p.getRawType() == Event.class) {
             return new CdiEvent<>(this, p.getActualTypeArguments()[0], injectionPoint.getQualifiers(), injectionPoint);
         }
-        if (type instanceof Class) {
-            return IGuiceContext.get((Class<?>) type);
-        }
-        throw new UnsupportedOperationException("Only Class types are supported");
+        var bean = resolve(getBeans(type, injectionPoint.getQualifiers().toArray(Annotation[]::new)));
+        if (bean == null) throw new jakarta.enterprise.inject.UnsatisfiedResolutionException("No bean for " + injectionPoint);
+        return getReference(bean, type, ctx, injectionPoint instanceof CdiInjectionPoint point ? point : null);
     }
 
     /**
@@ -201,14 +216,21 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
             matches.add(containerBean);
         if (isMatchingBean(eventMetadataBean.getTypes(), eventMetadataBean.getQualifiers(), beanType, required))
             matches.add(eventMetadataBean);
-        for (Bean<?> bean : managedBeans())
-            if (isMatchingBean(bean.getTypes(), bean.getQualifiers(), beanType, required)) matches.add(bean);
+        if (isMatchingBean(injectionPointBean.getTypes(), injectionPointBean.getQualifiers(), beanType, required))
+            matches.add(injectionPointBean);
+        for (var catalog : List.of(managedBeans(), beanManager.producerBeans()))
+            for (Bean<?> bean : catalog)
+                if (isMatchingBean(bean.getTypes(), bean.getQualifiers(), beanType, required)) matches.add(bean);
         // A Guiced module may supply a qualified provider for the selected type (e.g. Config mappings).
         // Keep Guice JIT construction out of CDI discovery.
         if (matches.isEmpty() || matches.size() == 1 && matches.iterator().next() instanceof ManagedBean<?> managed
                 && managed.getBeanClass().equals(beanType)) {
             var binding = beanManager.explicitBinding(beanType, required);
             if (binding != null) {
+                var owner = beanManager.scopedBinding(binding);
+                // Producer aliases are visible through the producer's CDI bean types.
+                if (beanManager.producerBeans().stream().anyMatch(bean -> CdiNormalContext.key(bean).equals(owner.getKey())))
+                    return matches;
                 Class<?> raw = binding.getKey().getTypeLiteral().getRawType();
                 var scope = Scopes.isSingleton(binding) ? jakarta.inject.Singleton.class
                         : matches.isEmpty() ? Dependent.class : matches.iterator().next().getScope();
@@ -218,7 +240,6 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
                         ApplicationScoped.class)) scope = ApplicationScoped.class;
                 Set<Type> types = matches.isEmpty() ? Set.of(beanType) : matches.iterator().next().getTypes();
                 var normal = beanManager.normalContext(scope);
-                var owner = beanManager.scopedBinding(binding);
                 java.util.function.Supplier<?> provider = normal != null
                         ? () -> normal.target(owner.getKey())
                         : binding.getProvider()::get;
@@ -256,6 +277,10 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
                 if (annotation == null || !isQualifier(annotation.annotationType()))
                     throw new IllegalArgumentException("Invalid qualifier: " + annotation);
 
+        return matchesBean(types, qualifiers, required, bindings);
+    }
+
+    static boolean matchesBean(Set<Type> types, Set<Annotation> qualifiers, Type required, Set<Annotation> bindings) {
         if (required != Object.class && types.stream().filter(GuiceCDIBeanManagerAdapter::legalBeanType)
                 .noneMatch(type -> matchesType(type, required))) return false;
         var requested = bindings.isEmpty() ? Set.<Annotation>of(Default.Literal.INSTANCE) : bindings;
@@ -263,20 +288,21 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
             if (binding instanceof Any) continue;
             if (binding instanceof Default && qualifiers.stream().allMatch(q -> q instanceof Any || q instanceof jakarta.inject.Named))
                 continue;
-            if (qualifiers.stream().noneMatch(q -> areQualifiersEquivalent(q, binding))) return false;
+            if (qualifiers.stream().noneMatch(q -> CdiAroundInvoke.equivalent(q, binding))) return false;
         }
         return true;
     }
 
-    private static boolean legalBeanType(Type type) {
+    static boolean legalBeanType(Type type) {
         if (type instanceof ParameterizedType parameterized)
-            return Arrays.stream(parameterized.getActualTypeArguments())
-                    .noneMatch(argument -> argument instanceof WildcardType
-                            || argument instanceof ParameterizedType && !legalBeanType(argument));
-        return type instanceof Class<?> || type instanceof java.lang.reflect.GenericArrayType;
+            return (parameterized.getOwnerType() == null || legalBeanType(parameterized.getOwnerType()))
+                    && Arrays.stream(parameterized.getActualTypeArguments())
+                    .allMatch(argument -> argument instanceof TypeVariable<?> || legalBeanType(argument));
+        if (type instanceof java.lang.reflect.GenericArrayType array) return legalBeanType(array.getGenericComponentType());
+        return type instanceof Class<?>;
     }
 
-    private static boolean matchesType(Type bean, Type required) {
+    static boolean matchesType(Type bean, Type required) {
         if (bean.equals(required)) return true;
         var candidate = TypeToken.of(bean).wrap();
         var target = TypeToken.of(required).wrap();
@@ -285,19 +311,37 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
         if (bean instanceof ParameterizedType actual && required instanceof ParameterizedType wanted) {
             var args = actual.getActualTypeArguments();
             var expected = wanted.getActualTypeArguments();
-            for (int i = 0; i < args.length; i++) {
-                Type requiredArgument = expected[i];
-                if (args[i].equals(expected[i])) continue;
-                if (expected[i] instanceof WildcardType wildcard && TypeToken.of(wildcard).isSupertypeOf(args[i])) continue;
-                if (args[i] instanceof TypeVariable<?> variable && Arrays.stream(variable.getBounds())
-                        .allMatch(bound -> TypeToken.of(bound).isSupertypeOf(requiredArgument))) continue;
-                return false;
-            }
+            for (int i = 0; i < args.length; i++)
+                if (!matchesArgument(args[i], expected[i])) return false;
             return true;
         }
         Type parameterized = bean instanceof ParameterizedType ? bean : required;
         return parameterized instanceof ParameterizedType p && Arrays.stream(p.getActualTypeArguments())
                 .allMatch(t -> t == Object.class || t instanceof TypeVariable<?> v && Arrays.equals(v.getBounds(), new Type[]{Object.class}));
+    }
+
+    private static boolean matchesArgument(Type bean, Type required) {
+        if (bean.equals(required)) return true;
+        if (required instanceof WildcardType wildcard) {
+            var upper = wildcard.getUpperBounds();
+            var lower = wildcard.getLowerBounds();
+            if (bean instanceof TypeVariable<?> variable) {
+                var bounds = variable.getBounds();
+                return (boundsFit(upper, bounds) || boundsFit(bounds, upper)) && (lower.length == 0 || boundsFit(bounds, lower));
+            }
+            return boundsFit(upper, new Type[]{bean}) && (lower.length == 0 || boundsFit(new Type[]{bean}, lower));
+        }
+        if (bean instanceof TypeVariable<?> variable) return boundsFit(variable.getBounds(), new Type[]{required});
+        if (required instanceof TypeVariable<?>) return false;
+        return matchesType(bean, required);
+    }
+
+    // Each upper bound must be implied by at least one of the candidate's intersection bounds.
+    private static boolean boundsFit(Type[] upper, Type[] candidate) {
+        return Arrays.stream(upper).allMatch(bound -> Arrays.stream(candidate).anyMatch(type ->
+                type.equals(bound) || (type instanceof TypeVariable<?> variable
+                        ? boundsFit(new Type[]{bound}, variable.getBounds())
+                        : TypeToken.of(bound).isSupertypeOf(type))));
     }
 
     /**
@@ -310,7 +354,9 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
     public Set<Bean<?>> getBeans(String name) {
         Objects.requireNonNull(name, "name");
         Set<Bean<?>> matches = new LinkedHashSet<>();
-        for (Bean<?> bean : managedBeans()) if (name.equals(bean.getName())) matches.add(bean);
+        for (var catalog : List.of(managedBeans(), beanManager.producerBeans()))
+            for (Bean<?> bean : catalog)
+                if (name.equals(bean.getName())) matches.add(bean);
         return matches;
     }
 
@@ -329,7 +375,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
         throw new AmbiguousResolutionException("Multiple beans match: " + eligible);
     }
 
-    <B extends Bean<?>> Set<B> eligibleBeans(Set<B> beans) {
+    static <B extends Bean<?>> Set<B> eligibleBeans(Set<B> beans) {
         var alternatives = beans.stream().filter(Bean::isAlternative).toList();
         if (alternatives.isEmpty()) return beans;
         int highest = alternatives.stream().mapToInt(GuiceCDIBeanManagerAdapter::priority).max().orElseThrow();
@@ -339,7 +385,9 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
     }
 
     private static int priority(Bean<?> bean) {
-        var priority = bean.getBeanClass().getAnnotation(Priority.class);
+        if (bean instanceof ProducerBean<?> producer) return producer.priority();
+        var priority = bean instanceof ManagedBean<?> managed ? managed.priority()
+                : bean.getBeanClass().getAnnotation(Priority.class);
         return priority == null ? Integer.MIN_VALUE : priority.value();
     }
 

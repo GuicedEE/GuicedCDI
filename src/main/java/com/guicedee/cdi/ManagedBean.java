@@ -7,12 +7,11 @@ import com.guicedee.client.utils.Discovery;
 import jakarta.annotation.Priority;
 import jakarta.enterprise.context.*;
 import jakarta.enterprise.context.spi.CreationalContext;
-import jakarta.enterprise.event.Event;
 import jakarta.enterprise.inject.*;
 import jakarta.enterprise.inject.spi.Bean;
+import jakarta.enterprise.inject.literal.NamedLiteral;
 import jakarta.enterprise.inject.spi.InjectionPoint;
 import jakarta.inject.Named;
-import jakarta.inject.Qualifier;
 import jakarta.inject.Scope;
 
 import java.lang.annotation.Annotation;
@@ -29,6 +28,7 @@ class ManagedBean<T> implements Bean<T> {
     private final Class<? extends Annotation> scope;
     private final String name;
     private final boolean alternative;
+    private final Priority priority;
     private volatile Set<InjectionPoint> injectionPoints;
 
     static Set<Class<?>> discoverClasses() {
@@ -66,26 +66,55 @@ class ManagedBean<T> implements Bean<T> {
         Set<Bean<?>> beans = new LinkedHashSet<>();
         for (Class<?> candidate : discoverClasses()) {
             var bean = new ManagedBean<>(candidate, manager);
-            if (!bean.isAlternative() || candidate.isAnnotationPresent(Priority.class)) beans.add(bean);
+            if (!bean.isAlternative() || bean.priority != null) beans.add(bean);
         }
         return Set.copyOf(beans);
     }
 
-    static Set<Class<? extends Annotation>> stereotypes(Class<?> type) {
+    static Set<Class<? extends Annotation>> stereotypes(AnnotatedElement type) {
         Set<Class<? extends Annotation>> stereotypes = new LinkedHashSet<>();
-        for (var annotation : type.getAnnotations()) {
-            var marker = annotation.annotationType();
-            if (marker.isAnnotationPresent(Stereotype.class)) stereotypes.add(marker);
-        }
+        collectStereotypes(type, stereotypes);
         return stereotypes;
     }
 
-    static boolean isAlternative(Class<?> type, Set<Class<? extends Annotation>> stereotypes) {
+    private static void collectStereotypes(AnnotatedElement element, Set<Class<? extends Annotation>> stereotypes) {
+        for (var annotation : element.getAnnotations()) {
+            var marker = annotation.annotationType();
+            if (marker.isAnnotationPresent(Stereotype.class) && stereotypes.add(marker)) {
+                var named = marker.getAnnotation(Named.class);
+                if (named != null && !named.value().isEmpty())
+                    throw new jakarta.enterprise.inject.spi.DefinitionException("A stereotype cannot specify a bean name: " + marker);
+                collectStereotypes(marker, stereotypes);
+            }
+        }
+    }
+
+    static Priority priority(AnnotatedElement element, Set<Class<? extends Annotation>> stereotypes) {
+        var explicit = element.getAnnotation(Priority.class);
+        if (explicit != null) return explicit;
+        Priority effective = null;
+        for (var stereotype : stereotypes) {
+            var priority = stereotype.getAnnotation(Priority.class);
+            if (priority == null) continue;
+            if (effective != null && effective.value() != priority.value())
+                throw new jakarta.enterprise.inject.spi.DefinitionException("Conflicting stereotype priorities on " + element);
+            effective = priority;
+        }
+        return effective;
+    }
+
+    static boolean enabled(Class<?> owner, Set<Class<? extends Annotation>> stereotypes) {
+        return !isAlternative(owner, stereotypes) || priority(owner, stereotypes) != null;
+    }
+
+    Priority priority() { return priority; }
+
+    static boolean isAlternative(AnnotatedElement type, Set<Class<? extends Annotation>> stereotypes) {
         return type.isAnnotationPresent(Alternative.class)
                 || stereotypes.stream().anyMatch(s -> s.isAnnotationPresent(Alternative.class));
     }
 
-    static Class<? extends Annotation> scope(Class<?> type, Set<Class<? extends Annotation>> stereotypes) {
+    static Class<? extends Annotation> scope(AnnotatedElement type, Set<Class<? extends Annotation>> stereotypes) {
         Class<? extends Annotation> scope = null;
         for (var annotation : type.getAnnotations()) {
             if (isScope(annotation.annotationType())) scope = annotation.annotationType();
@@ -101,32 +130,48 @@ class ManagedBean<T> implements Bean<T> {
     ManagedBean(Class<T> type, GuiceCDIBeanManager manager) {
         this.type = type;
         this.manager = manager;
-        Set<Annotation> bindings = new LinkedHashSet<>();
-        for (Annotation annotation : type.getAnnotations()) {
-            if (annotation.annotationType().isAnnotationPresent(Qualifier.class)) bindings.add(annotation);
-        }
+        var bindings = new LinkedHashSet<>(CdiCallbackMethod.qualifiers(type));
         var declaredStereotypes = stereotypes(type);
         scope = scope(type, declaredStereotypes);
         stereotypes = Set.copyOf(declaredStereotypes);
         alternative = isAlternative(type, stereotypes);
+        priority = priority(type, stereotypes);
         Named named = type.getAnnotation(Named.class);
         String simple = type.getSimpleName();
         boolean defaultName = named == null ? stereotypes.stream().anyMatch(s -> s.isAnnotationPresent(Named.class))
                 : named.value().isEmpty();
         name = defaultName ? Character.toLowerCase(simple.charAt(0)) + simple.substring(1)
                 : named == null ? null : named.value();
+        if (named != null && named.value().isEmpty()) {
+            bindings.remove(named);
+            bindings.add(NamedLiteral.of(name));
+        }
         bindings.add(Any.Literal.INSTANCE);
         if (bindings.stream().allMatch(a -> a instanceof Any || a instanceof Named)) bindings.add(Default.Literal.INSTANCE);
         qualifiers = Set.copyOf(bindings);
 
         Type root = type.getTypeParameters().length == 0 ? type
                 : Types.newParameterizedTypeWithOwner(type.getDeclaringClass(), type, type.getTypeParameters());
-        Typed typed = type.getAnnotation(Typed.class);
+        types = typeClosure(root, type.getAnnotation(Typed.class));
+    }
+
+    static Set<Type> typeClosure(Type root, Typed typed) {
         Set<Type> closure = new LinkedHashSet<>();
-        for (var supertype : TypeToken.of(root).getTypes())
-            if (typed == null || Arrays.asList(typed.value()).contains(supertype.getRawType())) closure.add(supertype.getType());
+        if (root instanceof GenericArrayType || root instanceof Class<?> raw && (raw.isPrimitive() || raw.isArray())) {
+            closure.add(root);
+        } else {
+            for (var supertype : TypeToken.of(root).getTypes()) {
+                Type type = root instanceof Class<?> raw && raw.getTypeParameters().length != 0
+                        ? supertype.getRawType() : supertype.getType();
+                if (GuiceCDIBeanManagerAdapter.legalBeanType(type)) closure.add(type);
+            }
+        }
+        if (typed != null) {
+            var allowed = Set.of(typed.value());
+            closure.removeIf(type -> !allowed.contains(TypeToken.of(type).getRawType()));
+        }
         closure.add(Object.class);
-        types = Set.copyOf(closure);
+        return Set.copyOf(closure);
     }
 
     private static boolean isScope(Class<? extends Annotation> marker) {
@@ -167,20 +212,9 @@ class ManagedBean<T> implements Bean<T> {
             var members = new LinkedHashSet<>(com.google.inject.gee.InjectionPoint.forInstanceMethodsAndFields(literal));
             members.add(com.google.inject.gee.InjectionPoint.forConstructorOf(literal));
             var discovered = new LinkedHashSet<InjectionPoint>();
-            for (var member : members) {
-                for (var dependency : member.getDependencies()) {
-                    var target = member.getMember();
-                    var index = dependency.getParameterIndex();
-                    var site = target instanceof Field field ? field
-                            : ((Executable) target).getParameters()[index];
-                    TypeLiteral<?> declaredType = dependency.getKey().getTypeLiteral();
-                    if (declaredType.getRawType() == Event.class) {
-                        declaredType = target instanceof Field field ? literal.getFieldType(field)
-                                : literal.getParameterTypes(target).get(index);
-                    }
-                    discovered.add(new CdiInjectionPoint(this, literal, site, declaredType.getType()));
-                }
-            }
+            for (var member : members)
+                for (var dependency : member.getDependencies())
+                    discovered.add(CdiInjectionPoint.from(dependency, this));
             injectionPoints = points = Set.copyOf(discovered);
         }
         return points;

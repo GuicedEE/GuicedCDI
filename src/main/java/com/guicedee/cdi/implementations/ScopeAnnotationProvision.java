@@ -13,6 +13,12 @@ import java.util.List;
  * and {@code @ApplicationScoped}.
  */
 public class ScopeAnnotationProvision implements ScopeAnnotationProvider {
+    @Override
+    public boolean allowsAbstractType(Class<? extends Annotation> scope) {
+        return scope == jakarta.enterprise.context.Dependent.class
+                || scope.isAnnotationPresent(jakarta.enterprise.context.NormalScope.class);
+    }
+
     /**
      * Returns the Jakarta CDI scope meta-annotation types.
      *

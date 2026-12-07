@@ -22,27 +22,29 @@ final class CdiInstance<T> implements Instance<T> {
     private final Map<Object, Handle<?>> references;
     private final CdiInstance<?> owner;
     private final CdiLifecycle lifecycle;
+    private final CdiInjectionPoint site;
 
     CdiInstance(GuiceCDIBeanManagerAdapter manager, Type type, Set<Annotation> qualifiers) {
-        this(manager, type, qualifiers, Collections.synchronizedMap(new IdentityHashMap<>()), null, null);
+        this(manager, type, qualifiers, Collections.synchronizedMap(new IdentityHashMap<>()), null, null, null);
     }
 
     static CdiInstance<?> injected(GuiceCDIBeanManagerAdapter manager, Type type, Set<Annotation> qualifiers,
-                                   CdiLifecycle lifecycle) {
+                                   CdiLifecycle lifecycle, CdiInjectionPoint site) {
         var instance = new CdiInstance<>(manager, type, qualifiers, Collections.synchronizedMap(new IdentityHashMap<>()),
-                null, lifecycle);
+                null, lifecycle, site);
         lifecycle.register(instance, unused -> instance.references.clear());
         return instance;
     }
 
     private CdiInstance(GuiceCDIBeanManagerAdapter manager, Type type, Set<Annotation> qualifiers,
-                        Map<Object, Handle<?>> references, CdiInstance<?> owner, CdiLifecycle lifecycle) {
+                        Map<Object, Handle<?>> references, CdiInstance<?> owner, CdiLifecycle lifecycle, CdiInjectionPoint site) {
         this.manager = manager;
         this.type = type;
         this.qualifiers = Set.copyOf(qualifiers);
         this.references = references;
         this.owner = owner == null ? this : owner;
         this.lifecycle = lifecycle;
+        this.site = site;
     }
 
     private <U extends T> Instance<U> selection(Type required, Annotation[] additional) {
@@ -50,7 +52,7 @@ final class CdiInstance<T> implements Instance<T> {
         Set<Annotation> combined = new LinkedHashSet<>(qualifiers);
         combined.addAll(Arrays.asList(additional));
         manager.validateQualifiers(combined.toArray(Annotation[]::new));
-        return new CdiInstance<>(manager, required, combined, references, owner, lifecycle);
+        return new CdiInstance<>(manager, required, combined, references, owner, lifecycle, site);
     }
 
     @Override public Instance<T> select(Annotation... additional) { return selection(type, additional); }
@@ -63,7 +65,7 @@ final class CdiInstance<T> implements Instance<T> {
 
     @SuppressWarnings("unchecked") // BeanContainer has already checked each candidate against the selected type.
     private Set<Bean<T>> candidates() {
-        return (Set<Bean<T>>) (Set<?>) manager.eligibleBeans(manager.getBeans(type, qualifiers.toArray(Annotation[]::new)));
+        return (Set<Bean<T>>) (Set<?>) GuiceCDIBeanManagerAdapter.eligibleBeans(manager.getBeans(type, qualifiers.toArray(Annotation[]::new)));
     }
 
     @Override public boolean isUnsatisfied() { return candidates().isEmpty(); }
@@ -112,7 +114,8 @@ final class CdiInstance<T> implements Instance<T> {
             if (destroyed) throw new IllegalStateException("Contextual reference has been destroyed");
             if (context == null) {
                 var creation = manager.createCreationalContext(bean);
-                value = (T) manager.getReference(bean, type, creation);
+                var selected = site == null ? null : new CdiInjectionPoint(site.getBean(), site.owner(), site.site(), type, qualifiers);
+                value = (T) manager.getReference(bean, type, creation, selected);
                 if (lifecycle != null && bean.getScope() == Dependent.class) {
                     try {
                         var product = creation instanceof CdiCreationalContext<?> owned ? owned.product(bean, value) : null;

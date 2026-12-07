@@ -47,12 +47,21 @@ final class CdiEvent<T> implements Event<T> {
     }
 
     @Override public void fire(T event) {
-        manager.observers().notifySync(event, metadata(event), eventQualifiers(qualifiers));
+        var selected = selectedQualifiers();
+        manager.observers().notifySync(event, metadata(event, selected), eventQualifiers(selected));
     }
 
-    private CdiEventMetadata metadata(T event) {
+    private Set<Annotation> selectedQualifiers() {
+        if (injectionPoint == null || !injectionPoint.getQualifiers().contains(Default.Literal.INSTANCE))
+            return qualifiers;
+        var selected = new LinkedHashSet<>(qualifiers);
+        selected.add(Default.Literal.INSTANCE);
+        return selected;
+    }
+
+    private CdiEventMetadata metadata(T event, Set<Annotation> selected) {
         var runtime = eventType(type, Objects.requireNonNull(event).getClass());
-        var fired = new LinkedHashSet<>(qualifiers);
+        var fired = new LinkedHashSet<>(selected);
         fired.add(Any.Literal.INSTANCE);
         return new CdiEventMetadata(runtime, fired, injectionPoint);
     }
@@ -152,6 +161,7 @@ final class CdiEvent<T> implements Event<T> {
     }
 
     private <U extends T> CompletionStage<U> notifyAsync(U event, Executor executor) {
-        return manager.observers().notifyAsync(event, metadata(event), eventQualifiers(qualifiers), executor);
+        var selected = selectedQualifiers();
+        return manager.observers().notifyAsync(event, metadata(event, selected), eventQualifiers(selected), executor);
     }
 }

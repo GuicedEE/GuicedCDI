@@ -47,7 +47,7 @@ final class CdiObservers {
         if (!declaring.isEmpty()) {
             for (var owner : ManagedBean.discoverClasses()) {
                 var stereotypes = ManagedBean.stereotypes(owner);
-                if (ManagedBean.isAlternative(owner, stereotypes) && !owner.isAnnotationPresent(Priority.class)) continue;
+                if (!ManagedBean.enabled(owner, stereotypes)) continue;
                 for (Class<?> base = owner; base != null; base = base.getSuperclass()) {
                     if (!declaring.contains(base)) continue;
                     for (Method method : base.getDeclaredMethods()) {

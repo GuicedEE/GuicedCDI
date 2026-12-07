@@ -48,6 +48,7 @@ abstract class CdiNormalContext implements AlterableContext, Scope {
     static Object key(Contextual<?> bean) {
         Objects.requireNonNull(bean);
         if (bean instanceof ManagedBean<?> managed) return Key.get(managed.getBeanClass());
+        if (bean instanceof ProducerBean<?> producer) return producer.key;
         if (bean instanceof ProvidedBean<?> provided && provided.identity() instanceof Binding<?> binding)
             return binding.getKey();
         return bean;

@@ -19,7 +19,6 @@ import jakarta.enterprise.inject.Vetoed;
 import jakarta.enterprise.inject.spi.DefinitionException;
 import jakarta.enterprise.inject.spi.EventMetadata;
 import jakarta.inject.Inject;
-import jakarta.inject.Qualifier;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.*;
@@ -118,8 +117,7 @@ final class BuiltinBindings {
     }
 
     private void bind(TypeLiteral<?> owner, AnnotatedElement point, TypeLiteral<?> requested, boolean observer) {
-        var qualifiers = Arrays.stream(point.getAnnotations())
-                .filter(a -> a.annotationType().isAnnotationPresent(Qualifier.class)).toList();
+        var qualifiers = List.copyOf(CdiCallbackMethod.qualifiers(point));
         if (requested.getRawType() == EventMetadata.class) {
             if (!observer && (qualifiers.isEmpty() || qualifiers.size() == 1 && qualifiers.getFirst() instanceof Default))
                 throw new DefinitionException("EventMetadata may only be injected into an observer method: " + point);
@@ -142,12 +140,14 @@ final class BuiltinBindings {
                 var lookup = key(key.getTypeLiteral(), qualifiers);
                 if (bound.add(lookup)) binder.bind(lookup).toProvider(() -> new CdiEvent<>(manager.get(), argument, selection));
             }
-        } else if (!open && qualifiers.size() <= 1) {
-            @SuppressWarnings("unchecked")
-            var literal = (TypeLiteral<Instance<?>>) requested;
-            var key = key(literal, qualifiers);
+        } else if (!open) {
+            @SuppressWarnings("unchecked") // The selected key keeps the Instance<T> type.
+            var key = qualifiers.size() > 1
+                    ? (Key<Instance<?>>) BindingAnnotationsProvision.dependencyKey(owner, requested, point)
+                    : key((TypeLiteral<Instance<?>>) requested, qualifiers);
             Set<Annotation> required = qualifiers.isEmpty() ? Set.of(Default.Literal.INSTANCE) : Set.copyOf(qualifiers);
-            if (bound.add(key)) binder.bind(key).toProvider(() -> CdiInstance.injected(manager.get(), argument, required, lifecycle.get()));
+            if (bound.add(key)) binder.bind(key).toProvider(() -> CdiInstance.injected(manager.get(), argument, required, lifecycle.get(),
+                    CdiInjectionPoint.from(manager.get(), lifecycle.get().currentDependency())));
         }
     }
 

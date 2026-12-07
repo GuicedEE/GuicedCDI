@@ -51,8 +51,15 @@ public class GuiceCDIModule extends AbstractModule implements IGuiceModule<Guice
         bind(GuiceCDIBeanManagerAdapterImpl.class).in(Singleton.class);
         bindContainerApi(BeanManager.class);
         bindContainerApi(BeanContainer.class);
+        var lifecycle = getProvider(CdiLifecycle.class);
+        var manager = getProvider(GuiceCDIBeanManagerAdapterImpl.class);
+        com.google.inject.Provider<jakarta.enterprise.inject.spi.InjectionPoint> metadata =
+                () -> lifecycle.get().injectionPoint(manager.get(), true);
+        bind(jakarta.enterprise.inject.spi.InjectionPoint.class).toProvider(metadata);
+        bind(jakarta.enterprise.inject.spi.InjectionPoint.class).annotatedWith(Default.class).toProvider(metadata);
         new BuiltinBindings(binder()).configure();
-        ProducerMethods.configure(binder());
+        var producers = ProducerMethods.configure(binder());
+        CdiDependencyBindings.configure(binder(), producers);
         CdiObservers.configure(binder());
         CdiInterceptors.configure(binder());
 

@@ -17,7 +17,9 @@ import jakarta.enterprise.inject.UnsatisfiedResolutionException;
 import jakarta.inject.Inject;
 import jakarta.enterprise.inject.spi.DefinitionException;
 import jakarta.enterprise.inject.spi.DeploymentException;
-import jakarta.inject.Qualifier;
+import jakarta.inject.Named;
+import jakarta.enterprise.inject.Default;
+import jakarta.enterprise.inject.literal.NamedLiteral;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.*;
@@ -83,16 +85,33 @@ final class CdiCallbackMethod {
             }
             if (observer && GuiceCDIBeanManager.hasTypeVariable(types.get(i).getType())) continue;
             var bindings = qualifiers(parameters[i]);
+            if (bindings.stream().anyMatch(a -> a instanceof Named named && named.value().isEmpty()))
+                throw new DefinitionException("@Named requires a value at " + parameters[i]);
+            if (!observer && types.get(i).getRawType() == jakarta.enterprise.inject.spi.InjectionPoint.class
+                    && (bindings.isEmpty() || bindings.equals(Set.of(Default.Literal.INSTANCE))))
+                throw new DefinitionException("InjectionPoint metadata is unavailable in a disposer: " + method);
             if (bindings.size() > 1) continue; // Resolve compound qualifiers through CDI at invocation.
             arguments[i] = bindings.isEmpty() ? Key.get(types.get(i)) : Key.get(types.get(i), bindings.iterator().next());
         }
     }
 
     static Set<Annotation> qualifiers(AnnotatedElement site) {
-        var result = new LinkedHashSet<Annotation>();
-        for (var annotation : site.getAnnotations())
-            if (annotation.annotationType().isAnnotationPresent(Qualifier.class)) result.add(annotation);
-        return Set.copyOf(result);
+        return BindingAnnotationsProvision.qualifiers(site);
+    }
+
+    static Set<Annotation> requiredQualifiers(AnnotatedElement site) {
+        var qualifiers = qualifiers(site);
+        if (qualifiers.isEmpty()) return Set.of(Default.Literal.INSTANCE);
+        if (site instanceof Field field) {
+            var annotation = field.getAnnotation(Named.class);
+            if (annotation != null && annotation.value().isEmpty()) {
+                var named = new LinkedHashSet<>(qualifiers);
+                named.remove(annotation);
+                named.add(NamedLiteral.of(field.getName()));
+                return Set.copyOf(named);
+            }
+        }
+        return qualifiers;
     }
 
     void validateObserverArguments(Injector injector) {
