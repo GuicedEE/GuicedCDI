@@ -4,7 +4,9 @@ import com.google.common.collect.MapMaker;
 import com.google.inject.internal.InternalFlags;
 import com.google.inject.internal.aop.ClassBuilding;
 import jakarta.enterprise.inject.UnproxyableResolutionException;
+import jakarta.enterprise.inject.spi.DeploymentException;
 
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
@@ -35,7 +37,16 @@ public final class CdiClientProxy {
         return proxy;
     }
 
-    private static Object subclass(Class<?> type, Supplier<?> target) {
+    static void validateInjectionType(Class<?> type, AnnotatedElement point) {
+        try {
+            if (type.isSealed()) throw unproxyable(type, "sealed type");
+            if (!type.isInterface()) proxyConstructor(type);
+        } catch (UnproxyableResolutionException failure) {
+            throw new DeploymentException("Unproxyable CDI injection point " + point, failure);
+        }
+    }
+
+    private static Constructor<?> proxyConstructor(Class<?> type) {
         if (!InternalFlags.isBytecodeGenEnabled()) throw unproxyable(type, "Guice bytecode generation is disabled");
         if (Modifier.isFinal(type.getModifiers()) || type.isArray() || type.isPrimitive())
             throw unproxyable(type, "cannot subclass this type");
@@ -53,7 +64,11 @@ public final class CdiClientProxy {
                     throw unproxyable(type, "final method " + method);
             }
         }
+        return constructor;
+    }
 
+    private static Object subclass(Class<?> type, Supplier<?> target) {
+        var constructor = proxyConstructor(type);
         var builder = ClassBuilding.buildEnhancerBuilder(type);
         var methods = builder.getEnhanceableMethods();
         var selected = new BitSet(methods.length);

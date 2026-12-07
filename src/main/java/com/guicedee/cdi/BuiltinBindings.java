@@ -13,6 +13,7 @@ import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.event.ObservesAsync;
 import jakarta.enterprise.inject.Default;
 import jakarta.enterprise.inject.Disposes;
+import jakarta.enterprise.inject.Intercepted;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
 import jakarta.enterprise.inject.Vetoed;
@@ -26,6 +27,27 @@ import java.util.*;
 
 /** Contributes the exact parameterized CDI built-in keys used by Guiced injection sites. */
 final class BuiltinBindings {
+    static void validateBeanMetadata(TypeLiteral<?> type, AnnotatedElement point, Type declaringType,
+                                     boolean interceptor) {
+        var raw = type.getRawType();
+        var interceptorMetadata = raw == jakarta.enterprise.inject.spi.Interceptor.class;
+        if (raw != jakarta.enterprise.inject.spi.Bean.class && !interceptorMetadata) return;
+        var qualifiers = CdiCallbackMethod.requiredQualifiers(point);
+        boolean defaultMetadata = qualifiers.equals(Set.of(Default.Literal.INSTANCE));
+        boolean interceptedMetadata = !interceptorMetadata && qualifiers.size() == 1
+                && qualifiers.iterator().next().annotationType() == Intercepted.class;
+        if (!defaultMetadata && !interceptedMetadata) return;
+        if ((!interceptor && (interceptorMetadata || interceptedMetadata)) || declaringType == null
+                || !(type.getType() instanceof ParameterizedType parameterized))
+            throw new DefinitionException("Illegal CDI bean metadata injection point: " + point);
+        var argument = parameterized.getActualTypeArguments()[0];
+        if (interceptedMetadata && argument instanceof java.lang.reflect.WildcardType wildcard
+                && wildcard.getLowerBounds().length == 0 && Arrays.equals(wildcard.getUpperBounds(), new Type[]{Object.class}))
+            return;
+        if (!interceptedMetadata && argument.equals(declaringType)) return;
+        throw new DefinitionException("Invalid CDI bean metadata type " + type + " at " + point);
+    }
+
     private final Binder binder;
     private final Provider<GuiceCDIBeanManagerAdapterImpl> manager;
     private final Provider<CdiLifecycle> lifecycle;

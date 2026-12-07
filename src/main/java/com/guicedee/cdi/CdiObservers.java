@@ -86,7 +86,7 @@ final class CdiObservers {
         return metadata.orElseThrow(() -> new IllegalStateException("EventMetadata requires an observer notification"));
     }
 
-    private static boolean inherited(Class<?> owner, Method method) {
+    static boolean inherited(Class<?> owner, Method method) {
         Class<?> base = method.getDeclaringClass();
         if (owner == base) return true;
         int modifiers = method.getModifiers();

@@ -47,13 +47,14 @@ final class CdiDependencyBindings implements InjectionPointBindingOverrides {
         return site != null && replacements.contains(site) ? site : null;
     }
 
-    static void configure(Binder binder, Set<Bean<?>> producers) {
+    static void configure(Binder binder, Set<Bean<?>> producers, CdiInterceptors interceptors) {
         var discovered = ManagedBean.discoverClasses();
         var catalog = new ArrayList<Bean<?>>(ManagedBean.discover(null));
         catalog.addAll(producers);
         validateNames(catalog);
 
         var owners = new LinkedHashSet<>(discovered);
+        for (var interceptor : interceptors.types()) owners.add(interceptor.type());
         owners.addAll(Discovery.classesWithFieldAnnotation(Inject.class));
         owners.addAll(Discovery.classesWithMethodAnnotation(Inject.class));
 
@@ -64,6 +65,7 @@ final class CdiDependencyBindings implements InjectionPointBindingOverrides {
                     || owner.getPackage().isAnnotationPresent(Vetoed.class)) continue;
             var literal = TypeLiteral.get(owner);
             var managed = discovered.contains(owner) && enabled(owner);
+            var interceptor = owner.isAnnotationPresent(jakarta.interceptor.Interceptor.class);
             if (discovered.contains(owner) && !managed) continue;
             if (managed) {
                 for (Class<?> type = owner; type != null; type = type.getSuperclass())
@@ -84,7 +86,9 @@ final class CdiDependencyBindings implements InjectionPointBindingOverrides {
                     int index = dependency.getParameterIndex();
                     var site = member instanceof Field field ? field : ((Executable) member).getParameters()[index];
                     var type = member instanceof Field field ? literal.getFieldType(field) : literal.getParameterTypes(point.getMember()).get(index);
-                    bind(binder, catalog, literal, type, site, dependency.getKey(), managed, unresolved, replacements);
+                    if (managed || interceptor)
+                        BuiltinBindings.validateBeanMetadata(type, site, point.getMember().getDeclaringClass(), interceptor);
+                    bind(binder, catalog, interceptors, literal, type, site, dependency.getKey(), managed, unresolved, replacements);
                 }
             }
         }
@@ -113,7 +117,8 @@ final class CdiDependencyBindings implements InjectionPointBindingOverrides {
         }
     }
 
-    private static void bind(Binder binder, List<Bean<?>> catalog, TypeLiteral<?> owner, TypeLiteral<?> type,
+    private static void bind(Binder binder, List<Bean<?>> catalog, CdiInterceptors interceptors,
+                             TypeLiteral<?> owner, TypeLiteral<?> type,
                              AnnotatedElement point, Key<?> exact, boolean managed, List<Unresolved> unresolved,
                              Set<Key<?>> replacements) {
         var raw = type.getRawType();
@@ -135,6 +140,13 @@ final class CdiDependencyBindings implements InjectionPointBindingOverrides {
         var alias = BindingAnnotationsProvision.dependencyKey(owner, type, point);
         if (eligible.size() == 1) {
             var bean = eligible.iterator().next();
+            var registration = BceDeployment.registeredContext(bean.getScope());
+            if (managed && (BceDeployment.has(bean.getScope(), jakarta.enterprise.context.NormalScope.class)
+                    || registration != null && registration.normal()
+                    || bean instanceof ManagedBean<?> && interceptors.hasBoundInterceptor(bean.getBeanClass()))) {
+                var required = type.getType() instanceof Class<?> concrete ? concrete : raw;
+                CdiClientProxy.validateInjectionType(required, point);
+            }
             Key<?> target = (Key<?>) CdiNormalContext.key(bean);
             if (BceDeployment.changed(point)) replacements.add(alias);
             if (!exact.equals(target) || replacements.contains(alias)) bindLink(binder, alias, target);

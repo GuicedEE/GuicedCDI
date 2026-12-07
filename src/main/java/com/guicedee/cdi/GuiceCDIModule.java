@@ -70,7 +70,7 @@ public class GuiceCDIModule extends AbstractModule implements IGuiceModule<Guice
                 var beans = new java.util.LinkedHashSet<>(ManagedBean.discover(null));
                 beans.addAll(producers);
                 beans.addAll(GuiceCDIBeanManagerAdapter.builtinMetadata());
-                extensions.registerComponents(beans, observers, interceptors);
+                extensions.registerComponents(beans, observers, interceptors.types());
                 extensions.synthesize();
                 var syntheticBeans = extensions.synthesis.bindBeans(binder());
                 var syntheticObservers = extensions.synthesis.bindObservers(injector);
@@ -81,7 +81,7 @@ public class GuiceCDIModule extends AbstractModule implements IGuiceModule<Guice
                 producers.addAll(syntheticBeans);
                 observers.addAll(syntheticObservers);
             }
-            CdiDependencyBindings.configure(binder(), producers);
+            CdiDependencyBindings.configure(binder(), producers, interceptors);
             CdiObservers.configure(binder(), injector, observers, extensions);
             extensions.validate();
             return null;

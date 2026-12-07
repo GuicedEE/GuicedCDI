@@ -16,6 +16,7 @@ import jakarta.enterprise.inject.Stereotype;
 import jakarta.enterprise.inject.spi.InterceptionType;
 import java.lang.annotation.Repeatable;
 import jakarta.enterprise.inject.spi.DefinitionException;
+import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.interceptor.AroundConstruct;
 import jakarta.interceptor.AroundInvoke;
 import jakarta.interceptor.Interceptor;
@@ -48,10 +49,14 @@ final class CdiInterceptors implements TypeListener {
         for (var bean : beans) classBindings.put(bean, bindings(bean));
     }
 
-    static List<InterceptorType> configure(Binder binder, BceDeployment extensions) {
+    List<InterceptorType> types() { return interceptors; }
+
+    static CdiInterceptors configure(Binder binder, BceDeployment extensions) {
         List<InterceptorType> enabled = new ArrayList<>();
         for (Class<?> type : Discovery.annotatedClasses(Interceptor.class)) {
-            if (!BceDeployment.discovered(type) || !BceDeployment.has(type, Priority.class) || vetoed(type)) continue;
+            if (!BceDeployment.discovered(type) || vetoed(type)) continue;
+            validateDefinition(type);
+            if (!BceDeployment.has(type, Priority.class)) continue;
             Map<Class<? extends Annotation>, List<Method>> phases = new HashMap<>();
             for (var phase : List.of(AroundConstruct.class, AroundInvoke.class, PostConstruct.class, PreDestroy.class)) {
                 var methods = callbacks(type, phase, false);
@@ -63,18 +68,65 @@ final class CdiInterceptors implements TypeListener {
         enabled.sort(Comparator.comparingInt((InterceptorType i) -> BceDeployment.annotation(i.type, Priority.class).value())
                 .thenComparing(i -> i.type.getName()));
         var beans = ManagedBean.discoverClasses();
-        for (var interceptor : enabled) beans.add(interceptor.type);
         var lifecycle = new CdiLifecycle(binder.getProvider(GuiceCDIBeanManager.class));
         binder.bind(CdiLifecycle.class).toInstance(lifecycle);
         binder.bindListener(com.google.inject.matcher.Matchers.any(), lifecycle);
         var registry = new CdiInterceptors(List.copyOf(enabled), lifecycle, beans, extensions);
+        for (var bean : beans) {
+            if (ManagedBean.enabled(bean, ManagedBean.stereotypes(bean))) registry.validateInterceptedMethods(bean);
+        }
+        for (var interceptor : enabled) beans.add(interceptor.type);
         binder.bind(CdiInterceptors.class).toInstance(registry);
         binder.bindListener(type -> beans.contains(type.getRawType()), registry);
-        return List.copyOf(enabled);
+        return registry;
+    }
+
+    private static void validateDefinition(Class<?> type) {
+        if (ManagedBean.scope(type, ManagedBean.stereotypes(type)) != jakarta.enterprise.context.Dependent.class)
+            throw new DefinitionException("An interceptor must be dependent: " + type);
+        ManagedBean.validateConstructors(type);
+        for (var field : type.getDeclaredFields())
+            if (BceDeployment.has(field, jakarta.enterprise.inject.Produces.class))
+                throw new DefinitionException("An interceptor cannot declare a producer field: " + field);
+        for (Class<?> owner = type; owner != Object.class && owner != null; owner = owner.getSuperclass()) {
+            for (var method : owner.getDeclaredMethods()) {
+                if (owner == type && BceDeployment.has(method, jakarta.enterprise.inject.Produces.class))
+                    throw new DefinitionException("An interceptor cannot declare a producer method: " + method);
+                if (method.isSynthetic() || !CdiObservers.inherited(type, method)) continue;
+                for (var parameter : method.getParameters()) {
+                    if (owner == type && BceDeployment.has(parameter, jakarta.enterprise.inject.Disposes.class)
+                            || BceDeployment.has(parameter, jakarta.enterprise.event.Observes.class)
+                            || BceDeployment.has(parameter, jakarta.enterprise.event.ObservesAsync.class))
+                        throw new DefinitionException("An interceptor cannot declare a CDI callback: " + method);
+                }
+            }
+        }
     }
 
     private static boolean vetoed(Class<?> type) {
         return type.isAnnotationPresent(Vetoed.class) || type.getPackage().isAnnotationPresent(Vetoed.class);
+    }
+
+    private void validateInterceptedMethods(Class<?> bean) {
+        boolean classBinding = !classBindings.get(bean).isEmpty();
+        boolean finalClass = Modifier.isFinal(bean.getModifiers());
+        if (classBinding && finalClass)
+            throw invalidBinding("A final bean class cannot have a class-level interceptor binding: " + bean);
+        for (var owner = bean; owner != Object.class; owner = owner.getSuperclass()) {
+            for (var method : owner.getDeclaredMethods()) {
+                int modifiers = method.getModifiers();
+                if (Modifier.isStatic(modifiers) || Modifier.isPrivate(modifiers) || method.isSynthetic()
+                        || !CdiObservers.inherited(bean, method)) continue;
+                if (Modifier.isFinal(modifiers) && classBinding)
+                    throw invalidBinding("A class-level interceptor binding cannot apply to a final method: " + method);
+                if ((finalClass || Modifier.isFinal(modifiers)) && !bindings(method).isEmpty())
+                    throw invalidBinding("A method-level interceptor binding requires an overridable method: " + method);
+            }
+        }
+    }
+
+    private static DeploymentException invalidBinding(String message) {
+        return new DeploymentException(message, new DefinitionException(message));
     }
 
     static Set<Annotation> bindings(AnnotatedElement element) {
@@ -218,6 +270,15 @@ final class CdiInterceptors implements TypeListener {
                 .filter(i -> i.callbacks.containsKey(phase))
                 .filter(i -> i.required.stream().allMatch(a -> effective.stream().anyMatch(b -> CdiAroundInvoke.equivalent(a, b))))
                 .toList();
+    }
+
+    boolean hasBoundInterceptor(Class<?> bean) {
+        if (interceptors.isEmpty()) return false;
+        if (!plan(bean, null, PostConstruct.class).chain.isEmpty() || !plan(bean, null, PreDestroy.class).chain.isEmpty())
+            return true;
+        for (var constructor : bean.getDeclaredConstructors())
+            if (!plan(bean, constructor, AroundConstruct.class).chain.isEmpty()) return true;
+        return !businessMethods(bean, false).isEmpty();
     }
 
     private Map<Method, Plan> businessMethods(Class<?> bean, boolean hasTargetCallbacks) {

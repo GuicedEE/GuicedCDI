@@ -1,6 +1,7 @@
 package com.guicedee.cdi;
 
 import com.google.inject.Singleton;
+import com.google.inject.internal.MoreTypes;
 import jakarta.el.ELResolver;
 import jakarta.el.ExpressionFactory;
 import jakarta.enterprise.context.spi.Context;
@@ -319,6 +320,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
         var candidate = TypeToken.of(bean).wrap();
         var target = TypeToken.of(required).wrap();
         if (!candidate.getRawType().equals(target.getRawType())) return false;
+        if (candidate.getRawType().isArray()) return MoreTypes.canonicalize(bean).equals(MoreTypes.canonicalize(required));
         if (candidate.equals(target)) return true;
         if (bean instanceof ParameterizedType actual && required instanceof ParameterizedType wanted) {
             var args = actual.getActualTypeArguments();

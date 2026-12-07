@@ -7,12 +7,16 @@ import com.guicedee.client.utils.Discovery;
 import jakarta.annotation.Priority;
 import jakarta.enterprise.context.*;
 import jakarta.enterprise.context.spi.CreationalContext;
+import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.event.ObservesAsync;
 import jakarta.enterprise.inject.*;
 import jakarta.enterprise.inject.spi.Bean;
+import jakarta.enterprise.inject.spi.DefinitionException;
 import jakarta.enterprise.inject.literal.NamedLiteral;
 import jakarta.enterprise.inject.spi.InjectionPoint;
 import jakarta.inject.Named;
 import jakarta.inject.Scope;
+import jakarta.inject.Inject;
 
 import java.lang.annotation.Annotation;
 import java.lang.annotation.Inherited;
@@ -93,6 +97,7 @@ class ManagedBean<T> implements Bean<T> {
         for (var annotation : BceDeployment.annotations(element)) {
             var marker = annotation.annotationType();
             if (BceDeployment.has(marker, Stereotype.class) && stereotypes.add(marker)) {
+                declaredScope(marker);
                 var named = BceDeployment.annotation(marker, Named.class);
                 if (named != null && !named.value().isEmpty())
                     throw new jakarta.enterprise.inject.spi.DefinitionException("A stereotype cannot specify a bean name: " + marker);
@@ -137,9 +142,13 @@ class ManagedBean<T> implements Bean<T> {
             }
         }
         if (scope == null) {
-            for (var stereotype : stereotypes)
-                for (var annotation : BceDeployment.annotations(stereotype))
-                    if (isScope(annotation.annotationType())) scope = annotation.annotationType();
+            for (var stereotype : stereotypes) {
+                var candidate = declaredScope(stereotype);
+                if (candidate == null) continue;
+                if (scope != null && scope != candidate)
+                    throw new DefinitionException("Conflicting stereotype default scopes on " + type);
+                scope = candidate;
+            }
         }
         return scope == null ? Dependent.class : scope;
     }
@@ -147,9 +156,25 @@ class ManagedBean<T> implements Bean<T> {
     private static Class<? extends Annotation> declaredScope(AnnotatedElement element) {
         Class<? extends Annotation> scope = null;
         for (var annotation : BceDeployment.declarationAnnotations(element)) {
-            if (isScope(annotation.annotationType())) scope = annotation.annotationType();
+            if (!isScope(annotation.annotationType())) continue;
+            if (scope != null) throw new DefinitionException("Multiple scopes declared on " + element);
+            scope = annotation.annotationType();
         }
         return scope;
+    }
+
+    static void validateConstructors(Class<?> type) {
+        Constructor<?> injected = null;
+        for (var constructor : type.getDeclaredConstructors()) {
+            if (!constructor.isAnnotationPresent(Inject.class)) continue;
+            if (injected != null) throw new DefinitionException("Multiple @Inject constructors on " + type);
+            injected = constructor;
+            for (var parameter : constructor.getParameters()) {
+                if (BceDeployment.has(parameter, Disposes.class) || BceDeployment.has(parameter, Observes.class)
+                        || BceDeployment.has(parameter, ObservesAsync.class))
+                    throw new DefinitionException("A bean constructor cannot declare a callback parameter: " + parameter);
+            }
+        }
     }
 
     ManagedBean(Class<T> type, GuiceCDIBeanManager manager) {
@@ -159,6 +184,10 @@ class ManagedBean<T> implements Bean<T> {
         var bindings = new LinkedHashSet<>(CdiCallbackMethod.qualifiers(type));
         var declaredStereotypes = stereotypes(type);
         scope = scope(type, declaredStereotypes);
+        validateConstructors(type);
+        if (scope != Dependent.class && (type.getTypeParameters().length != 0 ||
+                Arrays.stream(type.getFields()).anyMatch(field -> !Modifier.isStatic(field.getModifiers()))))
+            throw new DefinitionException("A generic bean or bean with a public instance field must be dependent: " + type);
         stereotypes = Set.copyOf(declaredStereotypes);
         alternative = isAlternative(type, stereotypes);
         priority = priority(type, stereotypes);
@@ -178,10 +207,10 @@ class ManagedBean<T> implements Bean<T> {
 
         Type root = type.getTypeParameters().length == 0 ? type
                 : Types.newParameterizedTypeWithOwner(type.getDeclaringClass(), type, type.getTypeParameters());
-        types = typeClosure(root, BceDeployment.annotation(type, Typed.class));
+        types = typeClosure(root, type);
     }
 
-    static Set<Type> typeClosure(Type root, Typed typed) {
+    static Set<Type> typeClosure(Type root, AnnotatedElement declaration) {
         Set<Type> closure = new LinkedHashSet<>();
         if (root instanceof GenericArrayType || root instanceof Class<?> raw && (raw.isPrimitive() || raw.isArray())) {
             closure.add(root);
@@ -192,11 +221,19 @@ class ManagedBean<T> implements Bean<T> {
                 if (GuiceCDIBeanManagerAdapter.legalBeanType(type)) closure.add(type);
             }
         }
+        closure.add(Object.class);
+        var typed = BceDeployment.annotation(declaration, Typed.class);
         if (typed != null) {
-            var allowed = Set.of(typed.value());
+            var allowed = new LinkedHashSet<>(List.of(typed.value()));
+            var available = new HashSet<Class<?>>();
+            for (var type : closure) available.add(TypeToken.of(type).getRawType());
+            if (!available.containsAll(allowed)) {
+                allowed.removeAll(available);
+                throw new DefinitionException("@Typed specifies types outside the bean type closure on " + declaration + ": " + allowed);
+            }
+            allowed.add(Object.class);
             closure.removeIf(type -> !allowed.contains(TypeToken.of(type).getRawType()));
         }
-        closure.add(Object.class);
         return Set.copyOf(closure);
     }
 

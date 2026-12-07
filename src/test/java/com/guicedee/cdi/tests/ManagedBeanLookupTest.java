@@ -231,6 +231,16 @@ public class ManagedBeanLookupTest {
     }
 
     @Test
+    void matchesCanonicalInjectionArrayTypesWithoutBoxingComponents() {
+        var manager = new GuiceCDIBeanManagerAdapterImpl(new GuiceCDIBeanManager());
+        var qualifiers = java.util.Set.<java.lang.annotation.Annotation>of(Default.Literal.INSTANCE);
+        var strings = TypeLiteral.get(String[].class).getType();
+        var boxed = TypeLiteral.get(Integer[].class).getType();
+        assertTrue(manager.isMatchingBean(java.util.Set.of(String[].class), qualifiers, strings, qualifiers));
+        assertFalse(manager.isMatchingBean(java.util.Set.of(int[].class), qualifiers, boxed, qualifiers));
+    }
+
+    @Test
     void keepsPrimitiveAndBoxedObserverArraysDistinct() {
         var manager = new GuiceCDIBeanManagerAdapterImpl(new GuiceCDIBeanManager());
         var qualifiers = java.util.Set.<java.lang.annotation.Annotation>of();

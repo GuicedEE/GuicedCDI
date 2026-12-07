@@ -1,6 +1,5 @@
 package com.guicedee.cdi;
 
-import com.google.common.reflect.TypeToken;
 import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.TypeLiteral;
@@ -55,10 +54,6 @@ final class CdiCallbackMethod {
         return new CdiCallbackMethod(owner, method, position, marker != Disposes.class);
     }
 
-    static boolean matches(Type type, Set<Annotation> qualifiers, Type requiredType, Set<Annotation> required) {
-        return TypeToken.of(requiredType).wrap().isSupertypeOf(TypeToken.of(type).wrap()) && matchesQualifiers(qualifiers, required);
-    }
-
     static boolean matchesQualifiers(Set<Annotation> qualifiers, Set<Annotation> required) {
         return required.stream().allMatch(q ->
                 q instanceof Any || qualifiers.stream().anyMatch(a -> CdiAroundInvoke.equivalent(q, a)));
@@ -77,6 +72,7 @@ final class CdiCallbackMethod {
         arguments = new Key<?>[parameters.length];
         for (int i = 0; i < parameters.length; i++) {
             if (i == position) continue;
+            BuiltinBindings.validateBeanMetadata(types.get(i), parameters[i], null, false);
             if (observer && types.get(i).getType() instanceof TypeVariable<?>)
                 throw new DefinitionException("A type variable cannot be an observer injection point: " + parameters[i]);
             if (types.get(i).getRawType() == Event.class) {
@@ -140,6 +136,17 @@ final class CdiCallbackMethod {
         }
     }
 
+    void validateDisposerArguments(Injector injector) {
+        for (int i = 0; i < arguments.length; i++) {
+            if (i == position) continue;
+            try {
+                disposerArgument(injector, i);
+            } catch (UnsatisfiedResolutionException | AmbiguousResolutionException | com.google.inject.ConfigurationException failure) {
+                throw new DeploymentException("Cannot resolve disposer injection point " + method.getParameters()[i], failure);
+            }
+        }
+    }
+
     void invoke(Injector injector, Object payload, Object existingReceiver,
                 Function<Throwable, ? extends RuntimeException> checkedFailure) {
         var lifecycle = injector.getInstance(CdiLifecycle.class);
@@ -170,20 +177,22 @@ final class CdiCallbackMethod {
     }
 
     private Object argument(Injector injector, int index) {
-        if (observer) return observerArgument(injector, index).get();
+        return (observer ? observerArgument(injector, index) : disposerArgument(injector, index)).get();
+    }
+
+    private Supplier<?> disposerArgument(Injector injector, int index) {
         var key = arguments[index];
-        if (key != null && (injector.getExistingBinding(key) != null
-                || key.getAnnotationType() == null && !Modifier.isAbstract(key.getTypeLiteral().getRawType().getModifiers())))
-            return injector.getInstance(key);
+        if (key != null && injector.getBindings().containsKey(key))
+            return injector.getBinding(key).getProvider()::get;
         var manager = injector.getInstance(GuiceCDIBeanManagerAdapterImpl.class);
         var required = qualifiers(method.getParameters()[index]).toArray(Annotation[]::new);
         var type = types.get(index).getType();
         var bean = manager.resolve(manager.getBeans(type, required));
         if (bean == null) {
-            if (key != null) return injector.getInstance(key);
+            if (key != null) return injector.getBinding(key).getProvider()::get;
             throw new UnsatisfiedResolutionException("No bean for " + method.getParameters()[index]);
         }
-        return manager.getReference(bean, type, manager.createCreationalContext(bean));
+        return () -> manager.getReference(bean, type, manager.createCreationalContext(bean));
     }
 
     private Supplier<?> observerArgument(Injector injector, int index) {

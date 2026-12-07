@@ -81,17 +81,22 @@ final class ProducerMethods {
         }
         var producers = new LinkedHashMap<Key<?>, List<ProducerBean<?>>>();
         var beans = new LinkedHashSet<Bean<?>>();
+        var unmatched = new LinkedHashSet<CdiCallbackMethod>();
+        disposers.values().forEach(unmatched::addAll);
         var injector = binder.getProvider(Injector.class);
         for (var owner : owners) {
             if (!managed.contains(owner)) continue;
             for (var method : owner.getDeclaredMethods()) {
                 if (method.isAnnotationPresent(Produces.class) && !method.isBridge() && !method.isSynthetic())
-                    collect(binder, injector, new Producer(method), disposers, producers, beans);
+                    collect(binder, injector, new Producer(method), disposers, unmatched, producers, beans);
             }
             for (var field : owner.getDeclaredFields()) {
-                if (field.isAnnotationPresent(Produces.class)) collect(binder, injector, new Producer(field), disposers, producers, beans);
+                if (field.isAnnotationPresent(Produces.class))
+                    collect(binder, injector, new Producer(field), disposers, unmatched, producers, beans);
             }
         }
+        if (!unmatched.isEmpty())
+            throw new DefinitionException("No matching producer for disposer " + unmatched.getFirst().method);
         producers.forEach((key, candidates) -> bindAlias(binder, key, candidates));
         var registry = new ProducerMethods(beans);
         binder.bind(ProducerMethods.class).toInstance(registry);
@@ -99,9 +104,8 @@ final class ProducerMethods {
     }
 
     private static void collect(Binder binder, Provider<Injector> injector, Producer producer,
-                                Map<Class<?>, List<CdiCallbackMethod>> disposers,
+                                Map<Class<?>, List<CdiCallbackMethod>> disposers, Set<CdiCallbackMethod> unmatched,
                                 Map<Key<?>, List<ProducerBean<?>>> producers, Set<Bean<?>> beans) {
-        if (producer.alternative() && producer.priority() == null) return;
         var type = producer.type();
         if (type == void.class || !GuiceCDIBeanManagerAdapter.legalBeanType(type))
             throw new DefinitionException("Illegal CDI producer type " + type + " on " + producer.member);
@@ -126,8 +130,24 @@ final class ProducerMethods {
         var scope = ManagedBean.scope(producer.site(), stereotypes);
         if (open && scope != Dependent.class)
             throw new DefinitionException("A producer with type variables must be dependent: " + producer.member);
+        var types = ManagedBean.typeClosure(type, producer.site());
+        var matches = disposers.getOrDefault(producer.member.getDeclaringClass(), List.of()).stream()
+                .filter(disposer -> GuiceCDIBeanManagerAdapter.matchesBean(types, qualifiers, disposer.payloadType,
+                        disposer.qualifiers.isEmpty() ? Set.of(Default.Literal.INSTANCE) : disposer.qualifiers))
+                .toList();
+        if (matches.size() > 1) throw new DefinitionException("Multiple disposers for " + producer.member);
+        var disposer = matches.isEmpty() ? null : matches.getFirst();
+        unmatched.remove(disposer);
+
+        if (producer.member instanceof Method method) {
+            var parameters = method.getParameters();
+            var parameterTypes = TypeLiteral.get(method.getDeclaringClass()).getParameterTypes(method);
+            for (int i = 0; i < parameters.length; i++)
+                BuiltinBindings.validateBeanMetadata(parameterTypes.get(i), parameters[i], type, false);
+        }
+        if (producer.alternative() && producer.priority() == null) return;
         var key = Key.get(transport, new ProducerKey(producer.member.getDeclaringClass(), producer.member.toString()));
-        var bean = bind(binder, injector, key, producer, disposers, qualifiers, name, scope, stereotypes);
+        var bean = bind(binder, injector, key, producer, disposer, types, qualifiers, name, scope, stereotypes);
         beans.add(bean);
 
         var bindings = qualifiers.stream().filter(a -> !(a instanceof Default || a instanceof Any)).toList();
@@ -163,16 +183,11 @@ final class ProducerMethods {
     }
 
     private static <T> ProducerBean<T> bind(Binder binder, Provider<Injector> injector, Key<T> key, Producer producer,
-                                            Map<Class<?>, List<CdiCallbackMethod>> disposers, Set<Annotation> qualifiers,
+                                            CdiCallbackMethod disposer, Set<Type> types, Set<Annotation> qualifiers,
                                             String name, Class<? extends Annotation> scope,
                                             Set<Class<? extends Annotation>> stereotypes) {
         var member = producer.member;
         var owner = member.getDeclaringClass();
-        var matches = disposers.getOrDefault(owner, List.of()).stream()
-                .filter(d -> CdiCallbackMethod.matches(producer.type(), qualifiers, d.payloadType,
-                        d.qualifiers.isEmpty() ? Set.of(Default.Literal.INSTANCE) : d.qualifiers))
-                .toList();
-        if (matches.size() > 1) throw new DefinitionException("Multiple disposers for " + member);
         var dependencies = member instanceof Method method
                 ? InjectionPoint.forMethod(method, TypeLiteral.get(owner)).getDependencies() : List.<com.google.inject.spi.Dependency<?>>of();
         var transientParameters = new BitSet();
@@ -217,8 +232,7 @@ final class ProducerMethods {
                         result = Array.get(Array.newInstance(required, 1), 0);
                 }
                 @SuppressWarnings("unchecked") T value = (T) result;
-                if (!matches.isEmpty() && value != null) {
-                    var disposer = matches.getFirst();
+                if (disposer != null && value != null) {
                     active.getInstance(CdiLifecycle.class).produced(key, value, product ->
                             disposer.invoke(active, product, null,
                                     cause -> new CreationException("Disposer failed: " + disposer.method, cause)));
@@ -251,10 +265,14 @@ final class ProducerMethods {
             });
             binding.toProvider(() -> scoped.get().get());
         }
-        var types = ManagedBean.typeClosure(producer.type(), producer.site().getAnnotation(Typed.class));
         var priority = producer.priority();
         return new ProducerBean<>(member, key, scope, types, Set.copyOf(qualifiers), Set.copyOf(stereotypes), name, producer.alternative(),
-                priority == null ? Integer.MIN_VALUE : priority.value(), injector, matches.isEmpty() ? null : matches.getFirst());
+                priority == null ? Integer.MIN_VALUE : priority.value(), injector, disposer);
+    }
+
+    void validateDisposers(Injector injector) {
+        beans.stream().map(bean -> ((ProducerBean<?>) bean).disposer()).filter(Objects::nonNull).distinct()
+                .forEach(disposer -> disposer.validateDisposerArguments(injector));
     }
     static Object receiver(Injector injector, Class<?> owner) {
         Object reference = injector.getInstance(owner);
