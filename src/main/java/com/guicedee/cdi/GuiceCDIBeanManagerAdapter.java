@@ -19,6 +19,8 @@ import jakarta.enterprise.util.TypeLiteral;
 
 import java.lang.annotation.Annotation;
 import java.lang.annotation.Repeatable;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
@@ -57,11 +59,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
                     Object.class), Set.of(Default.Literal.INSTANCE, Any.Literal.INSTANCE),
             (type, bindings) -> new CdiInstance<>(this,
                     type instanceof ParameterizedType p ? p.getActualTypeArguments()[0] : Object.class, bindings), (bean, unused) -> {});
-    private final ProvidedBean<Event<?>> eventBean = new ProvidedBean<>(new Object(), Event.class, Dependent.class,
-            Set.of(com.google.inject.util.Types.newParameterizedType(Event.class, Event.class.getTypeParameters()[0])),
-            Set.of(Default.Literal.INSTANCE, Any.Literal.INSTANCE),
-            (type, bindings) -> new CdiEvent<>(this,
-                    type instanceof ParameterizedType p ? p.getActualTypeArguments()[0] : Object.class, bindings), (bean, unused) -> {});
+    private final Object eventBeanIdentity = new Object();
     private final Bean<?> eventMetadataBean = new ProvidedBean<>(new Object(), EventMetadata.class, Dependent.class,
             Set.of(EventMetadata.class), Set.of(Default.Literal.INSTANCE, Any.Literal.INSTANCE),
             (type, bindings) -> observers().currentMetadata(), (bean, unused) -> {});
@@ -193,7 +191,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
         Set<Annotation> required = qualifiers.length == 0 ? Set.of(Default.Literal.INSTANCE)
                 : new LinkedHashSet<>(Arrays.asList(qualifiers));
         if (beanType instanceof ParameterizedType p && p.getRawType() == Event.class && !GuiceCDIBeanManager.hasTypeVariable(p))
-            return Set.of(eventBean.withQualifiers(Set.copyOf(required)));
+            return Set.of(eventBean(Set.copyOf(required)));
         Set<Bean<?>> matches = new LinkedHashSet<>();
         if (beanType instanceof ParameterizedType p && (p.getRawType() == Instance.class || p.getRawType() == jakarta.inject.Provider.class))
             matches.add(instanceBean.withQualifiers(Set.copyOf(required)));
@@ -229,6 +227,15 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
             }
         }
         return matches;
+    }
+
+    private Bean<?> eventBean(Set<Annotation> selection) {
+        return new ProvidedBean<>(eventBeanIdentity, Event.class, Dependent.class,
+                Set.of(com.google.inject.util.Types.newParameterizedType(Event.class, Event.class.getTypeParameters()[0])),
+                CdiEvent.eventQualifiers(selection),
+                (type, qualifiers) -> new CdiEvent<>(this,
+                        type instanceof ParameterizedType event ? event.getActualTypeArguments()[0] : Object.class,
+                        selection), (bean, unused) -> {});
     }
 
     void validateQualifiers(Annotation[] qualifiers) {
@@ -462,7 +469,9 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
      */
     @Override
     public boolean isQualifier(Class<? extends Annotation> annotationType) {
-        return annotationType.isAnnotationPresent(Qualifier.class);
+        var retention = annotationType.getAnnotation(Retention.class);
+        return retention != null && retention.value() == RetentionPolicy.RUNTIME
+                && annotationType.isAnnotationPresent(Qualifier.class);
     }
 
     /**

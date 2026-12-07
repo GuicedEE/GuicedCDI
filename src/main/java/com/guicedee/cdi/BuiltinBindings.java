@@ -129,23 +129,20 @@ final class BuiltinBindings {
             throw new DefinitionException("An injected " + requested.getRawType().getSimpleName()
                     + " requires a type argument at " + point);
         Type argument = parameterized.getActualTypeArguments()[0];
-        // An open generic owner has no Guice key until a concrete subtype supplies its type arguments.
-        if (GuiceCDIBeanManager.hasTypeVariable(argument)) return;
+        boolean open = GuiceCDIBeanManager.hasTypeVariable(argument);
         if (requested.getRawType() == Event.class) {
-            @SuppressWarnings("unchecked")
-            var literal = (TypeLiteral<Event<?>>) requested;
-            var key = Key.get(literal, BindingAnnotationsProvision.eventSite(owner.getRawType(), point));
+            var key = BindingAnnotationsProvision.eventKey(requested, owner.getRawType(), point);
             var selection = Set.copyOf(qualifiers);
             if (bound.add(key)) binder.bind(key).toProvider(() -> {
                 var container = manager.get();
                 var site = new CdiInjectionPoint(container.managedBean(owner.getRawType()), owner, point, requested.getType());
                 return new CdiEvent<>(container, argument, selection, site);
             });
-            if (qualifiers.size() <= 1) {
-                var lookup = key(literal, qualifiers);
+            if (!open && qualifiers.size() <= 1) {
+                var lookup = key(key.getTypeLiteral(), qualifiers);
                 if (bound.add(lookup)) binder.bind(lookup).toProvider(() -> new CdiEvent<>(manager.get(), argument, selection));
             }
-        } else if (qualifiers.size() <= 1) {
+        } else if (!open && qualifiers.size() <= 1) {
             @SuppressWarnings("unchecked")
             var literal = (TypeLiteral<Instance<?>>) requested;
             var key = key(literal, qualifiers);

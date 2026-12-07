@@ -58,11 +58,23 @@ final class CdiEvent<T> implements Event<T> {
     }
 
     static Type eventType(Type selection, Class<?> eventClass) {
-        Type runtime = TypeToken.of(selection).getSubtype(eventClass).getType();
+        Type runtime = resolveEventType(selection, eventClass);
         if (GuiceCDIBeanManager.hasTypeVariable(runtime)
                 || runtime instanceof Class<?> raw && raw.getTypeParameters().length > 0)
             throw new IllegalArgumentException("Unresolvable event type " + runtime.getTypeName());
         return runtime;
+    }
+
+    private static Type resolveEventType(Type selection, Class<?> eventClass) {
+        if (selection instanceof TypeVariable<?> variable) {
+            var runtime = resolveEventType(variable.getBounds()[0], eventClass);
+            if (!matchesObservedType(runtime, variable))
+                throw new IllegalArgumentException("Event type " + runtime.getTypeName() + " is outside the bounds of " + variable.getName());
+            return runtime;
+        }
+        if (GuiceCDIBeanManager.hasTypeVariable(selection) && eventClass.getTypeParameters().length == 0
+                && matchesObservedType(eventClass, selection)) return eventClass;
+        return TypeToken.of(selection).getSubtype(eventClass).getType();
     }
 
     static boolean matchesObservedType(Type event, Type observed) {

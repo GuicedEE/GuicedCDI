@@ -7,6 +7,7 @@ import com.guicedee.client.utils.Discovery;
 import jakarta.annotation.Priority;
 import jakarta.enterprise.context.*;
 import jakarta.enterprise.context.spi.CreationalContext;
+import jakarta.enterprise.event.Event;
 import jakarta.enterprise.inject.*;
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.InjectionPoint;
@@ -169,9 +170,15 @@ class ManagedBean<T> implements Bean<T> {
             for (var member : members) {
                 for (var dependency : member.getDependencies()) {
                     var target = member.getMember();
+                    var index = dependency.getParameterIndex();
                     var site = target instanceof Field field ? field
-                            : ((Executable) target).getParameters()[dependency.getParameterIndex()];
-                    discovered.add(new CdiInjectionPoint(this, literal, site, dependency.getKey().getTypeLiteral().getType()));
+                            : ((Executable) target).getParameters()[index];
+                    TypeLiteral<?> declaredType = dependency.getKey().getTypeLiteral();
+                    if (declaredType.getRawType() == Event.class) {
+                        declaredType = target instanceof Field field ? literal.getFieldType(field)
+                                : literal.getParameterTypes(target).get(index);
+                    }
+                    discovered.add(new CdiInjectionPoint(this, literal, site, declaredType.getType()));
                 }
             }
             injectionPoints = points = Set.copyOf(discovered);

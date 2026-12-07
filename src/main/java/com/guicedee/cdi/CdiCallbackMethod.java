@@ -77,11 +77,11 @@ final class CdiCallbackMethod {
             if (i == position) continue;
             if (observer && types.get(i).getType() instanceof TypeVariable<?>)
                 throw new DefinitionException("A type variable cannot be an observer injection point: " + parameters[i]);
-            if (observer && GuiceCDIBeanManager.hasTypeVariable(types.get(i).getType())) continue;
             if (types.get(i).getRawType() == Event.class) {
-                arguments[i] = Key.get(types.get(i), BindingAnnotationsProvision.eventSite(owner, parameters[i]));
+                arguments[i] = BindingAnnotationsProvision.eventKey(types.get(i), owner, parameters[i]);
                 continue;
             }
+            if (observer && GuiceCDIBeanManager.hasTypeVariable(types.get(i).getType())) continue;
             var bindings = qualifiers(parameters[i]);
             if (bindings.size() > 1) continue; // Resolve compound qualifiers through CDI at invocation.
             arguments[i] = bindings.isEmpty() ? Key.get(types.get(i)) : Key.get(types.get(i), bindings.iterator().next());

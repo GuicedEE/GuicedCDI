@@ -23,6 +23,7 @@ import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.spi.BeanContainer;
 import jakarta.enterprise.inject.spi.BeanManager;
 import jakarta.enterprise.inject.spi.EventMetadata;
+import jakarta.enterprise.util.AnnotationLiteral;
 import jakarta.inject.Inject;
 import jakarta.enterprise.util.Nonbinding;
 import jakarta.inject.Qualifier;
@@ -82,6 +83,23 @@ public class ManagedBeanLookupTest {
     @Qualifier
     @Retention(RetentionPolicy.RUNTIME)
     public @interface Broadcast {}
+
+    @Qualifier
+    @Retention(RetentionPolicy.CLASS)
+    public @interface ClassOnly {}
+
+    private static final class ClassOnlyLiteral extends AnnotationLiteral<ClassOnly> implements ClassOnly {}
+
+    static class GenericNotice<T> {}
+    static class TextNotice extends GenericNotice<String> {}
+
+    @Dependent
+    public static class OpenNoticeSource<T extends CharSequence> {
+        final Event<T> text;
+        @Inject Event<GenericNotice<T>> generic;
+
+        @Inject OpenNoticeSource(Event<T> text) { this.text = text; }
+    }
 
     static class EventSource<T> {
         @Inject transient Event<Notice<T>> inherited;
@@ -246,14 +264,42 @@ public class ManagedBeanLookupTest {
             var bean = container.resolve(container.getBeans(type.getType()));
             assertEquals(Dependent.class, bean.getScope());
             assertNull(bean.getName());
+            var qualified = container.resolve(container.getBeans(type.getType(),
+                    initializer.getQualifiers().toArray(java.lang.annotation.Annotation[]::new)));
+            assertTrue(qualified.getQualifiers().contains(Any.Literal.INSTANCE));
+            assertTrue(qualified.getQualifiers().stream().anyMatch(Broadcast.class::isInstance));
             container.createInstance().select(type).get().fire(new Notice<>("lookup"));
             assertThrows(IllegalArgumentException.class, () -> container.getEvent().fire(new Notice<>("unresolved")));
+            assertThrows(IllegalArgumentException.class, () -> container.getEvent().select(new ClassOnlyLiteral()));
 
             var received = injector.getInstance(EventTrace.class).received;
             assertEquals(5, received.size());
             assertEquals(List.of("text inherited", "number 3"), received.subList(0, 2));
             assertTrue(received.subList(2, 4).containsAll(List.of("text qualified", "east qualified")));
             assertEquals("text lookup", received.getLast());
+        } finally {
+            if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
+            else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked") // A lookup by the raw bean class leaves its type variable open.
+    void preservesOpenEventDeclarationsAndChecksTheFiredType() throws Exception {
+        String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
+        try {
+            var injector = Guice.createInjector(new GuiceCDIModule());
+            var source = injector.getInstance(OpenNoticeSource.class);
+            source.text.fire("a concrete payload within the bound");
+            source.generic.fire(new TextNotice());
+            assertThrows(IllegalArgumentException.class, () -> source.generic.fire(new GenericNotice<>()));
+
+            var container = injector.getInstance(BeanContainer.class);
+            var type = new jakarta.enterprise.util.TypeLiteral<OpenNoticeSource<String>>() {};
+            var bean = container.resolve(container.getBeans(type.getType()));
+            var point = bean.getInjectionPoints().stream()
+                    .filter(candidate -> candidate.getMember().getName().equals("generic")).findFirst().orElseThrow();
+            assertEquals(OpenNoticeSource.class.getDeclaredField("generic").getGenericType(), point.getType());
         } finally {
             if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
             else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
@@ -289,7 +335,8 @@ public class ManagedBeanLookupTest {
 
     public static class Index implements IGuiceDiscovery<Index> {
         public List<Class<?>> classes() { return List.of(East.class, DefaultService.class, Client.class, LedgerClient.class,
-                NoticeSource.class, NoticeObserver.class, RequestTarget.class, AsyncNoticeSource.class, AsyncNoticeObserver.class,
+                NoticeSource.class, OpenNoticeSource.class, NoticeObserver.class, RequestTarget.class,
+                AsyncNoticeSource.class, AsyncNoticeObserver.class,
                 ConstructorInterceptionTest.Subject.class, ConstructorInterceptionTest.RewriteArgument.class,
                 ConstructorInterceptionTest.Batch.class, ConstructorInterceptionTest.Ingredients.class,
                 ConstructorInterceptionTest.CountCalls.class, ConstructorInterceptionTest.ManualInvocation.class,

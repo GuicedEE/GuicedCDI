@@ -1,8 +1,10 @@
 package com.guicedee.cdi.implementations;
 
 import com.google.inject.BindingAnnotation;
+import com.google.inject.Key;
 import com.google.inject.TypeLiteral;
 import com.google.inject.gee.BindingAnnotationProvider;
+import com.google.inject.internal.MoreTypes;
 import jakarta.enterprise.event.Event;
 import jakarta.inject.Qualifier;
 
@@ -19,6 +21,8 @@ import java.util.List;
  * Supplies CDI qualifier annotations to Guice's binding annotation registry.
  */
 public class BindingAnnotationsProvision implements BindingAnnotationProvider {
+    private static final TypeLiteral<Event<?>> OPEN_EVENT = new TypeLiteral<>() {};
+
     /**
      * Returns the annotation types treated as binding annotations.
      *
@@ -35,6 +39,23 @@ public class BindingAnnotationsProvision implements BindingAnnotationProvider {
         if (type.getRawType() != Event.class || qualifiers.stream()
                 .anyMatch(qualifier -> !qualifier.annotationType().isAnnotationPresent(Qualifier.class))) return null;
         return eventSite(owner.getRawType(), point);
+    }
+
+    @Override
+    public Key<?> keyAtInjectionPoint(TypeLiteral<?> owner, TypeLiteral<?> type, AnnotatedElement point,
+            List<Annotation> qualifiers) {
+        var binding = bindingAtInjectionPoint(owner, type, point, qualifiers);
+        return binding == null ? null : Key.get(eventBindingType(type), binding);
+    }
+
+    public static Key<Event<?>> eventKey(TypeLiteral<?> type, Class<?> owner, AnnotatedElement point) {
+        return Key.get(eventBindingType(type), eventSite(owner, point));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static TypeLiteral<Event<?>> eventBindingType(TypeLiteral<?> type) {
+        // Keep the resolved key when possible. An open declaration keeps its own site qualifier.
+        return MoreTypes.isFullySpecified(type.getType()) ? (TypeLiteral<Event<?>>) type : OPEN_EVENT;
     }
 
     public static Annotation eventSite(Class<?> owner, AnnotatedElement point) {
