@@ -6,15 +6,22 @@ import com.google.inject.Key;
 import com.google.inject.Provider;
 import com.google.inject.Scopes;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.context.BeforeDestroyed;
 import jakarta.enterprise.context.ContextNotActiveException;
+import jakarta.enterprise.context.Destroyed;
+import jakarta.enterprise.context.Initialized;
 import jakarta.enterprise.context.spi.Contextual;
 import jakarta.enterprise.context.spi.CreationalContext;
+import jakarta.enterprise.event.Shutdown;
+import jakarta.enterprise.event.Startup;
+import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.IllegalProductException;
 
 import java.lang.annotation.Annotation;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
@@ -40,6 +47,10 @@ public final class CdiApplicationContext extends CdiNormalContext {
     // The monitor protects entry publication and detachment. Provisioning and callbacks run outside it.
     private final Map<Object, Entry<?>> entries = new HashMap<>();
     private volatile boolean active = true;
+    private final Object lifecycleLock = new Object();
+    private final Object lifecyclePayload = new Object();
+    private boolean initialized;
+    private boolean stopping;
 
     private CdiApplicationContext(Provider<Injector> injector) { super(injector); }
 
@@ -51,6 +62,41 @@ public final class CdiApplicationContext extends CdiNormalContext {
 
     @Override public Class<? extends Annotation> getScope() { return ApplicationScoped.class; }
     @Override public boolean isActive() { return active; }
+
+    void start(CdiObservers observers) {
+        synchronized (lifecycleLock) {
+            if (initialized || stopping) return;
+            initialized = true;
+            notifyLifecycle(observers, lifecyclePayload, Set.of(Any.Literal.INSTANCE, Initialized.Literal.APPLICATION));
+            if (!stopping) notifyLifecycle(observers, new Startup(), Set.of(Any.Literal.INSTANCE));
+        }
+    }
+
+    void shutdown(CdiObservers observers, CdiLifecycle lifecycle) {
+        synchronized (lifecycleLock) {
+            if (stopping) return;
+            stopping = true;
+        }
+        if (!initialized || observers == null) {
+            destroy(lifecycle, this::close);
+            return;
+        }
+        Runnable finish = () -> CdiLifecycle.runShutdownSteps(this::close,
+                () -> notifyLifecycle(observers, lifecyclePayload, Set.of(Any.Literal.INSTANCE, Destroyed.Literal.APPLICATION)));
+        CdiLifecycle.runShutdownSteps(
+                () -> notifyLifecycle(observers, new Shutdown(), Set.of(Any.Literal.INSTANCE)),
+                () -> notifyLifecycle(observers, lifecyclePayload, Set.of(Any.Literal.INSTANCE, BeforeDestroyed.Literal.APPLICATION)),
+                () -> destroy(lifecycle, finish));
+    }
+
+    private static void notifyLifecycle(CdiObservers observers, Object payload, Set<Annotation> qualifiers) {
+        observers.notifySync(payload, new CdiEventMetadata(payload.getClass(), qualifiers, null), qualifiers);
+    }
+
+    private static void destroy(CdiLifecycle lifecycle, Runnable finish) {
+        if (lifecycle == null) finish.run();
+        else lifecycle.destroyAll(finish);
+    }
 
     private void requireActive() {
         if (!active) throw new ContextNotActiveException("The Guiced application context has stopped");
@@ -151,7 +197,7 @@ public final class CdiApplicationContext extends CdiNormalContext {
         entry.destroyValue();
     }
 
-    void close() {
+    private void close() {
         var pending = new ArrayList<Entry<?>>();
         synchronized (this) {
             active = false;

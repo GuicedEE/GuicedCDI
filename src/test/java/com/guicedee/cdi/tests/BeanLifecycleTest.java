@@ -4,7 +4,11 @@ import com.google.inject.Guice;
 import com.guicedee.client.IGuiceContext;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import jakarta.annotation.Priority;
+import jakarta.enterprise.context.BeforeDestroyed;
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.context.Destroyed;
+import jakarta.enterprise.context.Initialized;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.spi.AlterableContext;
 import jakarta.enterprise.context.spi.Contextual;
@@ -13,7 +17,12 @@ import jakarta.enterprise.context.RequestScoped;
 import jakarta.enterprise.context.ContextNotActiveException;
 import com.guicedee.client.scopes.CallScoper;
 import io.vertx.core.Vertx;
+import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.event.Shutdown;
+import jakarta.enterprise.event.Startup;
+import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.spi.BeanContainer;
+import jakarta.enterprise.inject.spi.EventMetadata;
 import jakarta.enterprise.inject.TransientReference;
 import jakarta.inject.Inject;
 import jakarta.interceptor.InterceptorBinding;
@@ -22,6 +31,8 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,6 +40,48 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class BeanLifecycleTest {
+    @ApplicationScoped
+    public static class ApplicationEvents {
+        static final List<String> events = new ArrayList<>();
+
+        void initialized(@Observes @Initialized(ApplicationScoped.class) Object event) {
+            events.add("initialized");
+        }
+
+        void startFirst(@Observes @Priority(10) Startup event, EventMetadata metadata) {
+            assertEquals(Startup.class, metadata.getType());
+            assertEquals(java.util.Set.of(Any.Literal.INSTANCE), metadata.getQualifiers());
+            assertNull(metadata.getInjectionPoint());
+            events.add("startup first");
+        }
+
+        void startSecond(@Observes @Priority(20) Startup event) { events.add("startup second"); }
+
+        void stopFirst(@Observes @Priority(10) Shutdown event, BeanContainer container) {
+            assertTrue(container.getContext(ApplicationScoped.class).isActive());
+            events.add("shutdown first");
+        }
+
+        void stopSecond(@Observes @Priority(20) Shutdown event) { events.add("shutdown second"); }
+
+        void beforeDestroyed(@Observes @BeforeDestroyed(ApplicationScoped.class) Object event, BeanContainer container) {
+            assertTrue(container.getContext(ApplicationScoped.class).isActive());
+            events.add("before destroyed");
+        }
+
+        @PreDestroy void destroy() { events.add("application bean destroyed"); }
+    }
+
+    @Dependent
+    public static class ApplicationDestroyedObserver {
+        void destroyed(@Observes @Destroyed(ApplicationScoped.class) Object event, BeanContainer container) {
+            assertThrows(ContextNotActiveException.class, () -> container.getContext(ApplicationScoped.class));
+            ApplicationEvents.events.add("destroyed");
+        }
+
+        @PreDestroy void destroy() { ApplicationEvents.events.add("dependent observer destroyed"); }
+    }
+
     @InterceptorBinding @Retention(RetentionPolicy.RUNTIME)
     public @interface Tracked {}
 
@@ -412,10 +465,11 @@ public class BeanLifecycleTest {
         return held;
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         var context = IGuiceContext.instance();
         Resource previous = null;
         for (int cycle = 0; cycle < 2; cycle++) {
+            ApplicationEvents.events.clear();
             IGuiceContext.registerModule(binder -> {
                 binder.bind(Resource.class);
                 binder.bind(ResourceView.class).to(Resource.class).in(com.google.inject.Scopes.SINGLETON);
@@ -423,6 +477,8 @@ public class BeanLifecycleTest {
                         .to(ApplicationResource.class);
             });
             var injector = context.inject();
+            context.getLoadingFinished().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            assertEquals(List.of("initialized", "startup first", "startup second"), ApplicationEvents.events);
             var container = injector.getInstance(BeanContainer.class);
             assertThrows(com.google.inject.ProvisionException.class, () -> injector.getInstance(FailingOwner.class));
             var childOfFailedOwner = FailingOwner.lastChild;
@@ -469,6 +525,9 @@ public class BeanLifecycleTest {
             assertEquals(0, live.stops);
             context.destroy();
             context.destroy();
+            assertEquals(List.of("initialized", "startup first", "startup second", "shutdown first", "shutdown second",
+                    "before destroyed", "application bean destroyed", "destroyed", "dependent observer destroyed"),
+                    ApplicationEvents.events);
             assertEquals(1, owner.direct.stops);
             assertEquals(1, acquired.stops);
             assertEquals(1, early.stops);

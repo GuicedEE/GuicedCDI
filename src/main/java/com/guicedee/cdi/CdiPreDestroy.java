@@ -1,6 +1,7 @@
 package com.guicedee.cdi;
 
 import com.google.inject.Key;
+import com.google.inject.Injector;
 import com.guicedee.client.IGuiceContext;
 import com.guicedee.client.services.lifecycle.IGuicePreDestroy;
 
@@ -8,14 +9,15 @@ import com.guicedee.client.services.lifecycle.IGuicePreDestroy;
 public final class CdiPreDestroy implements IGuicePreDestroy<CdiPreDestroy> {
     @Override public void onDestroy() {
         IGuiceContext.instance().existingInjector().ifPresent(injector -> {
-            var application = injector.getExistingBinding(Key.get(CdiApplicationContext.class));
-            var lifecycle = injector.getExistingBinding(Key.get(CdiLifecycle.class));
-            try {
-                // Managed pre-destroy callbacks may still call already-live application services.
-                if (lifecycle != null) lifecycle.getProvider().get().destroyAll();
-            } finally {
-                if (application != null) application.getProvider().get().close();
-            }
+            var application = existing(injector, CdiApplicationContext.class);
+            var lifecycle = existing(injector, CdiLifecycle.class);
+            if (application != null) application.shutdown(existing(injector, CdiObservers.class), lifecycle);
+            else if (lifecycle != null) lifecycle.destroyAll(() -> {});
         });
+    }
+
+    private static <T> T existing(Injector injector, Class<T> type) {
+        var binding = injector.getExistingBinding(Key.get(type));
+        return binding == null ? null : binding.getProvider().get();
     }
 }

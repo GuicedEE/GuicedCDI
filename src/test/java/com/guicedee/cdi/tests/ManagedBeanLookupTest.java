@@ -273,6 +273,7 @@ public class ManagedBeanLookupTest {
                 BeanLifecycleTest.Resource.class, BeanLifecycleTest.RequestResource.class, BeanLifecycleTest.ApplicationResource.class,
                 BeanLifecycleTest.ApplicationClient.class, BeanLifecycleTest.ResourceOwner.class, BeanLifecycleTest.Callbacks.class,
                 BeanLifecycleTest.TransientClient.class, BeanLifecycleTest.FailingInitializer.class,
+                BeanLifecycleTest.ApplicationEvents.class, BeanLifecycleTest.ApplicationDestroyedObserver.class,
                 BeanLifecycleTest.InterceptorArgument.class, BeanLifecycleTest.Listener.class); }
     }
 

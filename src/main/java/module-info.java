@@ -10,10 +10,12 @@ module com.guicedee.cdi {
     exports com.guicedee.cdi;
 
     requires transitive com.guicedee.client;
+    requires io.smallrye.mutiny;
     requires jakarta.cdi;
     requires jakarta.el;
 
     provides com.guicedee.client.services.lifecycle.IOnCallScopeExit with com.guicedee.cdi.CdiRequestContext.OnExit;
+    provides com.guicedee.client.services.lifecycle.IGuicePostStartup with com.guicedee.cdi.CdiPostStartup;
     provides ICDIProvider with
             GuiceCDIProviderImpl;
     provides com.guicedee.client.services.lifecycle.IGuiceConfigurator with GuiceCDIModule;

@@ -255,23 +255,40 @@ final class CdiLifecycle implements ProvisionListener {
         if (failures != null) throw failures;
     }
 
-    void destroyAll() {
+    void destroyAll(Runnable finish) {
         synchronized (this) {
             if (stopped) return;
             stopped = true;
             draining = Thread.currentThread();
         }
         try {
-            while (true) {
-                List<Entry> roots;
-                synchronized (this) {
-                    roots = live.values().stream().filter(entry -> entry.owner == null).toList();
-                }
-                if (roots.isEmpty()) return;
-                destroyEntries(roots);
-            }
+            // Keep dependent observer creation available on this thread until @Destroyed has been delivered.
+            runShutdownSteps(this::drain, finish, this::drain);
         } finally {
             synchronized (this) { draining = null; }
         }
+    }
+
+    private void drain() {
+        while (true) {
+            List<Entry> roots;
+            synchronized (this) {
+                roots = live.values().stream().filter(entry -> entry.owner == null).toList();
+            }
+            if (roots.isEmpty()) return;
+            destroyEntries(roots);
+        }
+    }
+
+    static void runShutdownSteps(Runnable... steps) {
+        IllegalStateException failures = null;
+        for (var step : steps) {
+            try { step.run(); }
+            catch (RuntimeException | Error failure) {
+                if (failures == null) failures = new IllegalStateException("CDI application shutdown failed");
+                failures.addSuppressed(failure);
+            }
+        }
+        if (failures != null) throw failures;
     }
 }
