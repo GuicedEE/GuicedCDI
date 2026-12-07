@@ -12,6 +12,7 @@ import com.guicedee.client.services.IGuiceDiscovery;
 import io.vertx.core.Vertx;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.context.NormalScope;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.enterprise.event.Event;
 import jakarta.enterprise.event.NotificationOptions;
@@ -33,6 +34,7 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.SequencedCollection;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -77,6 +79,21 @@ public class ManagedBeanLookupTest {
 
     interface Repository<J extends Repository<J>> {}
     public static class Ledger implements Repository<Ledger> {}
+
+    @Dependent
+    public static class LedgerList extends ArrayList<Ledger> {}
+
+    @NormalScope
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface LocalScope {}
+
+    @RequestScoped
+    public abstract static class InheritedRequestScope {}
+
+    @LocalScope
+    public abstract static class ScopeOverride extends InheritedRequestScope {}
+
+    public static class UnscopedChild extends ScopeOverride {}
 
     public static class LedgerClient {
         @Inject Instance<Repository<?>> repository;
@@ -179,6 +196,39 @@ public class ManagedBeanLookupTest {
     }
 
     private static <T extends Number & Comparable<T>> void intersection(T value) {}
+
+    @Test
+    void resolvesTheJava25GenericCollectionType() {
+        String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
+        try {
+            var injector = Guice.createInjector(new GuiceCDIModule());
+            var container = injector.getInstance(BeanContainer.class);
+            var type = new jakarta.enterprise.util.TypeLiteral<SequencedCollection<Ledger>>() {};
+            var selection = container.createInstance().select(type);
+            assertTrue(selection.isResolvable());
+            assertEquals(LedgerList.class, selection.getHandle().getBean().getBeanClass());
+            assertInstanceOf(LedgerList.class, selection.get());
+        } finally {
+            if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
+            else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
+        }
+    }
+
+    @Test
+    void stopsScopeInheritanceAtAnIntermediateScopeDeclaration() {
+        String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
+        try {
+            var injector = Guice.createInjector(new GuiceCDIModule());
+            var container = injector.getInstance(BeanContainer.class);
+            var child = container.createInstance().select(UnscopedChild.class);
+            assertEquals(Dependent.class, child.getHandle().getBean().getScope());
+            assertNotSame(child.get(), child.get());
+            assertNotSame(injector.getInstance(UnscopedChild.class), injector.getInstance(UnscopedChild.class));
+        } finally {
+            if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
+            else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
+        }
+    }
 
     @Test
     void keepsPrimitiveAndBoxedObserverArraysDistinct() {
@@ -358,13 +408,14 @@ public class ManagedBeanLookupTest {
     public static class Index implements IGuiceDiscovery<Index> {
         public List<Class<?>> classes() { return List.of(East.class, DefaultService.class, Client.class, QualifiedClient.class, LedgerClient.class,
                 NoticeSource.class, OpenNoticeSource.class, NoticeObserver.class, RequestTarget.class,
-                AsyncNoticeSource.class, AsyncNoticeObserver.class,
+                AsyncNoticeSource.class, AsyncNoticeObserver.class, LedgerList.class, UnscopedChild.class,
                 ConstructorInterceptionTest.Subject.class, ConstructorInterceptionTest.RewriteArgument.class,
                 ConstructorInterceptionTest.Batch.class, ConstructorInterceptionTest.Ingredients.class,
                 ConstructorInterceptionTest.CountCalls.class, ConstructorInterceptionTest.ManualInvocation.class,
                 TargetClassInterceptionTest.Echo.class,
                 BeanLifecycleTest.Resource.class, BeanLifecycleTest.RequestResource.class, BeanLifecycleTest.ApplicationResource.class,
                 BeanLifecycleTest.ApplicationClient.class, BeanLifecycleTest.ResourceOwner.class, BeanLifecycleTest.Callbacks.class,
+                BeanLifecycleTest.FailingDestroy.class,
                 BeanLifecycleTest.TransientClient.class, BeanLifecycleTest.FailingInitializer.class,
                 BeanLifecycleTest.ApplicationEvents.class, BeanLifecycleTest.ApplicationDestroyedObserver.class,
                 BeanLifecycleTest.InterceptorArgument.class, BeanLifecycleTest.Listener.class); }

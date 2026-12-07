@@ -17,6 +17,7 @@ import jakarta.inject.Qualifier;
 import jakarta.interceptor.InterceptorBinding;
 
 import java.lang.annotation.Annotation;
+import java.lang.annotation.Inherited;
 import java.lang.reflect.*;
 import java.io.IOException;
 import java.io.InputStream;
@@ -170,11 +171,22 @@ final class BceDeployment {
     }
 
     static List<Annotation> annotations(AnnotatedElement element) {
-        if (CURRENT.isBound()) {
-            var overridden = CURRENT.get().changes.get(element);
-            if (overridden != null) return Collections.unmodifiableList(overridden);
+        if (!changed(element)) return List.of(element.getAnnotations());
+        if (!(element instanceof Class<?> type)) return declarationAnnotations(element);
+        var annotations = new ArrayList<>(declarationAnnotations(type));
+        var present = new HashSet<Class<? extends Annotation>>();
+        annotations.forEach(annotation -> present.add(annotation.annotationType()));
+        for (var parent = type.getSuperclass(); parent != null; parent = parent.getSuperclass()) {
+            var nearer = Set.copyOf(present);
+            for (var annotation : declarationAnnotations(parent)) {
+                var marker = annotation.annotationType();
+                if (marker.isAnnotationPresent(Inherited.class) && !nearer.contains(marker)) {
+                    annotations.add(annotation);
+                    present.add(marker);
+                }
+            }
         }
-        return List.of(element.getAnnotations());
+        return annotations;
     }
 
     static List<Annotation> declarationAnnotations(AnnotatedElement element) {
@@ -199,7 +211,7 @@ final class BceDeployment {
     }
 
     private void mutate(AnnotatedElement point, Predicate<Annotation> remove, Annotation add) {
-        var list = changes.computeIfAbsent(point, element -> new ArrayList<>(List.of(element.getAnnotations())));
+        var list = changes.computeIfAbsent(point, element -> new ArrayList<>(List.of(element.getDeclaredAnnotations())));
         list.removeIf(remove);
         if (add != null) list.add(add);
     }

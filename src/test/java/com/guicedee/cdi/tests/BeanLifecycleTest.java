@@ -186,6 +186,37 @@ public class BeanLifecycleTest {
         }
     }
 
+    @Dependent
+    public static class FailingDestroy {
+        @Inject Resource resource;
+        int stops;
+
+        @PreDestroy void stop() {
+            assertEquals(0, resource.stops);
+            stops++;
+            throw new IllegalStateException("PreDestroy failed");
+        }
+    }
+
+    @Test
+    void contextualDestroyReleasesDependentsWhenPreDestroyThrows() {
+        String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
+        try {
+            var injector = Guice.createInjector(new com.guicedee.cdi.GuiceCDIModule());
+            var container = injector.getInstance(BeanContainer.class);
+            var bean = container.createInstance().select(FailingDestroy.class).getHandle().getBean();
+            var creation = container.createCreationalContext(bean);
+            var owner = bean.create(creation);
+            bean.destroy(owner, creation);
+            bean.destroy(owner, creation);
+            assertEquals(1, owner.stops);
+            assertEquals(1, owner.resource.stops);
+        } finally {
+            if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
+            else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
+        }
+    }
+
     public record StopEvent() {}
     public record SharedProduct() {}
     public record PreparedProduct() {}

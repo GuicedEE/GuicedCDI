@@ -221,14 +221,12 @@ final class BceSynthesis implements SyntheticComponents {
         }
 
         @Override public void destroy(T instance, CreationalContext<T> ctx) {
-            try {
+            CdiLifecycle.destroyContextual(() -> {
                 var manager = injector.get().getInstance(GuiceCDIBeanManager.class);
                 var product = ctx instanceof CdiCreationalContext<?> owned ? owned.product(this, instance) : null;
                 if (product == null) manager.destroyInstance(this, instance);
                 else manager.lifecycle().destroy(product);
-            } finally {
-                ctx.release();
-            }
+            }, ctx);
         }
     }
 

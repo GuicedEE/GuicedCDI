@@ -82,14 +82,12 @@ final class ProducerBean<T> implements Bean<T> {
     }
 
     @Override public void destroy(T value, CreationalContext<T> context) {
-        try {
+        CdiLifecycle.destroyContextual(() -> {
             var manager = injector.get().getInstance(GuiceCDIBeanManager.class);
             var product = context instanceof CdiCreationalContext<?> creation ? creation.product(this, value) : null;
             if (product == null) manager.destroyInstance(this, value);
             else manager.lifecycle().destroy(product);
-        } finally {
-            context.release();
-        }
+        }, context);
     }
 
     @Override public String toString() { return member.toString(); }

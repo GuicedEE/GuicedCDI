@@ -15,6 +15,7 @@ import jakarta.inject.Named;
 import jakarta.inject.Scope;
 
 import java.lang.annotation.Annotation;
+import java.lang.annotation.Inherited;
 import java.lang.reflect.*;
 import java.util.*;
 
@@ -126,9 +127,14 @@ class ManagedBean<T> implements Bean<T> {
     }
 
     static Class<? extends Annotation> scope(AnnotatedElement type, Set<Class<? extends Annotation>> stereotypes) {
-        Class<? extends Annotation> scope = null;
-        for (var annotation : BceDeployment.annotations(type)) {
-            if (isScope(annotation.annotationType())) scope = annotation.annotationType();
+        Class<? extends Annotation> scope = declaredScope(type);
+        if (scope == null && type instanceof Class<?> beanClass) {
+            for (var parent = beanClass.getSuperclass(); parent != null; parent = parent.getSuperclass()) {
+                var inherited = declaredScope(parent);
+                if (inherited == null) continue;
+                if (BceDeployment.has(inherited, Inherited.class)) scope = inherited;
+                break;
+            }
         }
         if (scope == null) {
             for (var stereotype : stereotypes)
@@ -136,6 +142,14 @@ class ManagedBean<T> implements Bean<T> {
                     if (isScope(annotation.annotationType())) scope = annotation.annotationType();
         }
         return scope == null ? Dependent.class : scope;
+    }
+
+    private static Class<? extends Annotation> declaredScope(AnnotatedElement element) {
+        Class<? extends Annotation> scope = null;
+        for (var annotation : BceDeployment.declarationAnnotations(element)) {
+            if (isScope(annotation.annotationType())) scope = annotation.annotationType();
+        }
+        return scope;
     }
 
     ManagedBean(Class<T> type, GuiceCDIBeanManager manager) {
@@ -212,11 +226,7 @@ class ManagedBean<T> implements Bean<T> {
         }
     }
     @Override public void destroy(T instance, CreationalContext<T> context) {
-        try {
-            manager.destroyInstance(this, instance);
-        } finally {
-            context.release();
-        }
+        CdiLifecycle.destroyContextual(() -> manager.destroyInstance(this, instance), context);
     }
     @Override public Set<InjectionPoint> getInjectionPoints() {
         var points = injectionPoints;

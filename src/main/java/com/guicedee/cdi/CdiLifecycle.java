@@ -8,6 +8,7 @@ import com.google.inject.spi.DefaultBindingScopingVisitor;
 import com.google.inject.spi.ProvisionListener;
 import com.google.inject.spi.InjectionArgumentScope;
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.context.spi.CreationalContext;
 
 import java.lang.annotation.Annotation;
 import java.util.ArrayList;
@@ -17,6 +18,7 @@ import java.util.function.Consumer;
 
 /** Destruction callbacks and dependent ownership for one injector. */
 final class CdiLifecycle implements ProvisionListener {
+    private static final System.Logger LOGGER = System.getLogger(CdiLifecycle.class.getName());
     private static final DefaultBindingScopingVisitor<Boolean> DEPENDENT = new DefaultBindingScopingVisitor<>() {
         @Override public Boolean visitNoScoping() { return true; }
         @Override public Boolean visitScope(Scope scope) { return scope == Scopes.NO_SCOPE; }
@@ -276,6 +278,20 @@ final class CdiLifecycle implements ProvisionListener {
             if (entry.callback != null) entry.callback.accept(target);
         } finally {
             destroyEntries(children);
+        }
+    }
+
+    static void destroyContextual(Runnable destroy, CreationalContext<?> context) {
+        try {
+            destroy.run();
+        } catch (RuntimeException failure) {
+            LOGGER.log(System.Logger.Level.WARNING, "CDI contextual destruction failed", failure);
+        } finally {
+            try {
+                context.release();
+            } catch (RuntimeException failure) {
+                LOGGER.log(System.Logger.Level.WARNING, "CDI creational context release failed", failure);
+            }
         }
     }
 
