@@ -8,6 +8,7 @@ import com.google.inject.spi.DefaultBindingScopingVisitor;
 import com.google.inject.spi.ProvisionListener;
 import com.google.inject.spi.InjectionArgumentScope;
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.context.spi.CreationalContext;
 
 import java.lang.annotation.Annotation;
 import java.util.ArrayList;
@@ -17,6 +18,7 @@ import java.util.function.Consumer;
 
 /** Destruction callbacks and dependent ownership for one injector. */
 final class CdiLifecycle implements ProvisionListener {
+    private static final System.Logger LOGGER = System.getLogger(CdiLifecycle.class.getName());
     private static final DefaultBindingScopingVisitor<Boolean> DEPENDENT = new DefaultBindingScopingVisitor<>() {
         @Override public Boolean visitNoScoping() { return true; }
         @Override public Boolean visitScope(Scope scope) { return scope == Scopes.NO_SCOPE; }
@@ -51,6 +53,38 @@ final class CdiLifecycle implements ProvisionListener {
         Product product;
         boolean published;
     }
+    private record Provision(ProvisionInvocation<?> invocation, Provision parent) {}
+    private final ThreadLocal<Provision> provisioning = new ThreadLocal<>();
+    private record Lookup(Object binding, CdiInjectionPoint point) {}
+    private final ThreadLocal<Lookup> lookup = new ThreadLocal<>();
+
+    <T> T atInjectionPoint(Object binding, CdiInjectionPoint point, java.util.function.Supplier<T> factory) {
+        var previous = lookup.get();
+        lookup.set(new Lookup(binding, point));
+        try { return factory.get(); }
+        finally {
+            if (previous == null) lookup.remove();
+            else lookup.set(previous);
+        }
+    }
+
+    com.google.inject.spi.Dependency<?> currentDependency() {
+        var current = provisioning.get();
+        return current == null ? null : current.invocation().getDependency();
+    }
+
+    CdiInjectionPoint injectionPoint(GuiceCDIBeanManagerAdapter manager, boolean enclosing) {
+        var current = provisioning.get();
+        if (enclosing && current != null) current = current.parent();
+        if (current == null) return null;
+        var dependency = current.invocation().getDependency();
+        if (dependency != null && dependency.getInjectionPoint() != null)
+            return CdiInjectionPoint.from(manager, dependency);
+        var selected = lookup.get();
+        return selected != null && current.invocation().getBinding().getKey().equals(selected.binding())
+                ? selected.point() : null;
+    }
+
     private final ThreadLocal<Frame> injecting = new ThreadLocal<>();
     private boolean stopped;
     private Thread draining;
@@ -110,9 +144,13 @@ final class CdiLifecycle implements ProvisionListener {
         injecting.set(frame);
         try {
             T target;
+            var previous = provisioning.get();
+            provisioning.set(new Provision(provision, previous));
             try {
                 target = provision.provision();
             } finally {
+                if (previous == null) provisioning.remove();
+                else provisioning.set(previous);
                 if (parent == null) injecting.remove();
                 else injecting.set(parent);
             }
@@ -240,6 +278,20 @@ final class CdiLifecycle implements ProvisionListener {
             if (entry.callback != null) entry.callback.accept(target);
         } finally {
             destroyEntries(children);
+        }
+    }
+
+    static void destroyContextual(Runnable destroy, CreationalContext<?> context) {
+        try {
+            destroy.run();
+        } catch (RuntimeException failure) {
+            LOGGER.log(System.Logger.Level.WARNING, "CDI contextual destruction failed", failure);
+        } finally {
+            try {
+                context.release();
+            } catch (RuntimeException failure) {
+                LOGGER.log(System.Logger.Level.WARNING, "CDI creational context release failed", failure);
+            }
         }
     }
 

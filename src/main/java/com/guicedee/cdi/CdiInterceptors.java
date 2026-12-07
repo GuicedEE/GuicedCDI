@@ -16,6 +16,7 @@ import jakarta.enterprise.inject.Stereotype;
 import jakarta.enterprise.inject.spi.InterceptionType;
 import java.lang.annotation.Repeatable;
 import jakarta.enterprise.inject.spi.DefinitionException;
+import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.interceptor.AroundConstruct;
 import jakarta.interceptor.AroundInvoke;
 import jakarta.interceptor.Interceptor;
@@ -37,19 +38,25 @@ final class CdiInterceptors implements TypeListener {
     record Callback(Object instance, Method method) {}
     private final List<InterceptorType> interceptors;
     private final CdiLifecycle lifecycle;
+    private final BceDeployment extensions;
     private final Map<Class<?>, Set<Annotation>> classBindings;
 
-    private CdiInterceptors(List<InterceptorType> interceptors, CdiLifecycle lifecycle, Set<Class<?>> beans) {
+    private CdiInterceptors(List<InterceptorType> interceptors, CdiLifecycle lifecycle, Set<Class<?>> beans, BceDeployment extensions) {
         this.interceptors = interceptors;
         this.lifecycle = lifecycle;
+        this.extensions = extensions;
         classBindings = new HashMap<>();
         for (var bean : beans) classBindings.put(bean, bindings(bean));
     }
 
-    static void configure(Binder binder) {
+    List<InterceptorType> types() { return interceptors; }
+
+    static CdiInterceptors configure(Binder binder, BceDeployment extensions) {
         List<InterceptorType> enabled = new ArrayList<>();
         for (Class<?> type : Discovery.annotatedClasses(Interceptor.class)) {
-            if (!type.isAnnotationPresent(Priority.class) || vetoed(type)) continue;
+            if (!BceDeployment.discovered(type) || vetoed(type)) continue;
+            validateDefinition(type);
+            if (!BceDeployment.has(type, Priority.class)) continue;
             Map<Class<? extends Annotation>, List<Method>> phases = new HashMap<>();
             for (var phase : List.of(AroundConstruct.class, AroundInvoke.class, PostConstruct.class, PreDestroy.class)) {
                 var methods = callbacks(type, phase, false);
@@ -58,23 +65,71 @@ final class CdiInterceptors implements TypeListener {
             var required = bindings(type);
             if (!phases.isEmpty() && !required.isEmpty()) enabled.add(new InterceptorType(type, required, phases));
         }
-        enabled.sort(Comparator.comparingInt((InterceptorType i) -> i.type.getAnnotation(Priority.class).value())
+        enabled.sort(Comparator.comparingInt((InterceptorType i) -> BceDeployment.annotation(i.type, Priority.class).value())
                 .thenComparing(i -> i.type.getName()));
         var beans = ManagedBean.discoverClasses();
-        for (var interceptor : enabled) beans.add(interceptor.type);
         var lifecycle = new CdiLifecycle(binder.getProvider(GuiceCDIBeanManager.class));
         binder.bind(CdiLifecycle.class).toInstance(lifecycle);
         binder.bindListener(com.google.inject.matcher.Matchers.any(), lifecycle);
-        var registry = new CdiInterceptors(List.copyOf(enabled), lifecycle, beans);
+        var registry = new CdiInterceptors(List.copyOf(enabled), lifecycle, beans, extensions);
+        for (var bean : beans) {
+            if (ManagedBean.enabled(bean, ManagedBean.stereotypes(bean))) registry.validateInterceptedMethods(bean);
+        }
+        for (var interceptor : enabled) beans.add(interceptor.type);
         binder.bind(CdiInterceptors.class).toInstance(registry);
         binder.bindListener(type -> beans.contains(type.getRawType()), registry);
+        return registry;
+    }
+
+    private static void validateDefinition(Class<?> type) {
+        if (ManagedBean.scope(type, ManagedBean.stereotypes(type)) != jakarta.enterprise.context.Dependent.class)
+            throw new DefinitionException("An interceptor must be dependent: " + type);
+        ManagedBean.validateConstructors(type);
+        for (var field : type.getDeclaredFields())
+            if (BceDeployment.has(field, jakarta.enterprise.inject.Produces.class))
+                throw new DefinitionException("An interceptor cannot declare a producer field: " + field);
+        for (Class<?> owner = type; owner != Object.class && owner != null; owner = owner.getSuperclass()) {
+            for (var method : owner.getDeclaredMethods()) {
+                if (owner == type && BceDeployment.has(method, jakarta.enterprise.inject.Produces.class))
+                    throw new DefinitionException("An interceptor cannot declare a producer method: " + method);
+                if (method.isSynthetic() || !CdiObservers.inherited(type, method)) continue;
+                for (var parameter : method.getParameters()) {
+                    if (owner == type && BceDeployment.has(parameter, jakarta.enterprise.inject.Disposes.class)
+                            || BceDeployment.has(parameter, jakarta.enterprise.event.Observes.class)
+                            || BceDeployment.has(parameter, jakarta.enterprise.event.ObservesAsync.class))
+                        throw new DefinitionException("An interceptor cannot declare a CDI callback: " + method);
+                }
+            }
+        }
     }
 
     private static boolean vetoed(Class<?> type) {
         return type.isAnnotationPresent(Vetoed.class) || type.getPackage().isAnnotationPresent(Vetoed.class);
     }
 
-    private static Set<Annotation> bindings(AnnotatedElement element) {
+    private void validateInterceptedMethods(Class<?> bean) {
+        boolean classBinding = !classBindings.get(bean).isEmpty();
+        boolean finalClass = Modifier.isFinal(bean.getModifiers());
+        if (classBinding && finalClass)
+            throw invalidBinding("A final bean class cannot have a class-level interceptor binding: " + bean);
+        for (var owner = bean; owner != Object.class; owner = owner.getSuperclass()) {
+            for (var method : owner.getDeclaredMethods()) {
+                int modifiers = method.getModifiers();
+                if (Modifier.isStatic(modifiers) || Modifier.isPrivate(modifiers) || method.isSynthetic()
+                        || !CdiObservers.inherited(bean, method)) continue;
+                if (Modifier.isFinal(modifiers) && classBinding)
+                    throw invalidBinding("A class-level interceptor binding cannot apply to a final method: " + method);
+                if ((finalClass || Modifier.isFinal(modifiers)) && !bindings(method).isEmpty())
+                    throw invalidBinding("A method-level interceptor binding requires an overridable method: " + method);
+            }
+        }
+    }
+
+    private static DeploymentException invalidBinding(String message) {
+        return new DeploymentException(message, new DefinitionException(message));
+    }
+
+    static Set<Annotation> bindings(AnnotatedElement element) {
         var result = new LinkedHashSet<Annotation>();
         var fromStereotypes = new LinkedHashSet<Annotation>();
         var declaredTypes = new HashSet<Class<? extends Annotation>>();
@@ -82,7 +137,7 @@ final class CdiInterceptors implements TypeListener {
         var expandedStereotypes = new HashSet<Class<? extends Annotation>>();
         for (var annotation : bindingAnnotations(element)) {
             var type = annotation.annotationType();
-            if (type.isAnnotationPresent(InterceptorBinding.class)) {
+            if (BceDeployment.has(type, InterceptorBinding.class)) {
                 declaredTypes.add(type);
                 collectBinding(annotation, result, expandedBindings);
             } else {
@@ -104,9 +159,9 @@ final class CdiInterceptors implements TypeListener {
 
     private static List<Annotation> bindingAnnotations(AnnotatedElement element) {
         var result = new ArrayList<Annotation>();
-        for (var annotation : element.getAnnotations()) {
+        for (var annotation : BceDeployment.annotations(element)) {
             var type = annotation.annotationType();
-            if (type.isAnnotationPresent(InterceptorBinding.class) || type.isAnnotationPresent(Stereotype.class)) {
+            if (BceDeployment.has(type, InterceptorBinding.class) || BceDeployment.has(type, Stereotype.class)) {
                 result.add(annotation);
                 continue;
             }
@@ -114,7 +169,7 @@ final class CdiInterceptors implements TypeListener {
             for (var member : type.getDeclaredMethods()) {
                 Class<?> component = member.getReturnType().getComponentType();
                 if (!member.getName().equals("value") || component == null || !component.isAnnotation()
-                        || !component.isAnnotationPresent(InterceptorBinding.class)) continue;
+                        || !BceDeployment.has(component, InterceptorBinding.class)) continue;
                 var repeatable = component.getAnnotation(Repeatable.class);
                 if (repeatable != null && repeatable.value() == type)
                     Collections.addAll(result, element.getAnnotationsByType(component.asSubclass(Annotation.class)));
@@ -126,17 +181,21 @@ final class CdiInterceptors implements TypeListener {
     private static void collectBinding(Annotation annotation, Set<Annotation> result,
                                        Set<Class<? extends Annotation>> expanded) {
         var type = annotation.annotationType();
-        if (type.isAnnotationPresent(InterceptorBinding.class)) result.add(annotation);
+        if (BceDeployment.has(type, InterceptorBinding.class)) result.add(annotation);
         if (expanded.add(type))
             for (var parent : bindingAnnotations(type)) collectBinding(parent, result, expanded);
     }
 
     List<InterceptorType> resolve(InterceptionType type, Annotation[] requested) {
+        return extensions.using(() -> resolveBindings(type, requested));
+    }
+
+    private List<InterceptorType> resolveBindings(InterceptionType type, Annotation[] requested) {
         if (requested == null || requested.length == 0)
             throw new IllegalArgumentException("At least one interceptor binding is required");
         var seen = new HashSet<Class<? extends Annotation>>();
         for (var annotation : requested) {
-            if (annotation == null || !annotation.annotationType().isAnnotationPresent(InterceptorBinding.class))
+            if (annotation == null || !BceDeployment.has(annotation.annotationType(), InterceptorBinding.class))
                 throw new IllegalArgumentException("Expected an interceptor binding: " + annotation);
             var marker = annotation.annotationType();
             if (!seen.add(marker) && !marker.isAnnotationPresent(Repeatable.class))
@@ -194,6 +253,10 @@ final class CdiInterceptors implements TypeListener {
     }
 
     private Plan plan(Class<?> bean, Executable member, Class<? extends Annotation> phase) {
+        return extensions.using(() -> planWithBindings(bean, member, phase));
+    }
+
+    private Plan planWithBindings(Class<?> bean, Executable member, Class<? extends Annotation> phase) {
         var effective = new LinkedHashSet<>(classBindings.get(bean));
         var local = member == null ? Set.<Annotation>of() : bindings(member);
         effective.removeIf(a -> local.stream().anyMatch(b -> b.annotationType() == a.annotationType()));
@@ -207,6 +270,15 @@ final class CdiInterceptors implements TypeListener {
                 .filter(i -> i.callbacks.containsKey(phase))
                 .filter(i -> i.required.stream().allMatch(a -> effective.stream().anyMatch(b -> CdiAroundInvoke.equivalent(a, b))))
                 .toList();
+    }
+
+    boolean hasBoundInterceptor(Class<?> bean) {
+        if (interceptors.isEmpty()) return false;
+        if (!plan(bean, null, PostConstruct.class).chain.isEmpty() || !plan(bean, null, PreDestroy.class).chain.isEmpty())
+            return true;
+        for (var constructor : bean.getDeclaredConstructors())
+            if (!plan(bean, constructor, AroundConstruct.class).chain.isEmpty()) return true;
+        return !businessMethods(bean, false).isEmpty();
     }
 
     private Map<Method, Plan> businessMethods(Class<?> bean, boolean hasTargetCallbacks) {

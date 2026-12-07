@@ -31,10 +31,12 @@ import java.util.stream.Collectors;
 abstract class CdiAnnotated implements Annotated {
     private final Type baseType;
     private final AnnotatedElement element;
+    private final BceDeployment extensions;
 
     CdiAnnotated(Type baseType, AnnotatedElement element) {
         this.baseType = baseType;
         this.element = element;
+        extensions = BceDeployment.current();
     }
 
     static Annotated injectionSite(TypeLiteral<?> owner, AnnotatedElement site, Type type) {
@@ -56,12 +58,29 @@ abstract class CdiAnnotated implements Annotated {
     @Override public Set<Type> getTypeClosure() {
         return TypeToken.of(baseType).getTypes().stream().map(TypeToken::getType).collect(Collectors.toUnmodifiableSet());
     }
-    @Override public <A extends Annotation> A getAnnotation(Class<A> type) { return element.getAnnotation(type); }
-    @Override public <A extends Annotation> Set<A> getAnnotations(Class<A> type) {
-        return Set.of(element.getAnnotationsByType(type));
+    @Override public <A extends Annotation> A getAnnotation(Class<A> type) {
+        return BceDeployment.using(extensions, () -> BceDeployment.annotation(element, type));
     }
-    @Override public Set<Annotation> getAnnotations() { return Set.of(element.getAnnotations()); }
-    @Override public boolean isAnnotationPresent(Class<? extends Annotation> type) { return element.isAnnotationPresent(type); }
+    @Override public <A extends Annotation> Set<A> getAnnotations(Class<A> type) {
+        return BceDeployment.using(extensions, () -> {
+            if (!BceDeployment.changed(element)) return Set.of(element.getAnnotationsByType(type));
+            var result = new LinkedHashSet<A>();
+            var repeatable = type.getAnnotation(java.lang.annotation.Repeatable.class);
+            for (var annotation : BceDeployment.annotations(element)) {
+                if (annotation.annotationType() == type) result.add(type.cast(annotation));
+                else if (repeatable != null && annotation.annotationType() == repeatable.value()) {
+                    Object members = BceAnnotations.value(annotation, "value");
+                    for (int i = 0; i < java.lang.reflect.Array.getLength(members); i++)
+                        result.add(type.cast(java.lang.reflect.Array.get(members, i)));
+                }
+            }
+            return Set.copyOf(result);
+        });
+    }
+    @Override public Set<Annotation> getAnnotations() {
+        return BceDeployment.using(extensions, () -> Set.copyOf(BceDeployment.annotations(element)));
+    }
+    @Override public boolean isAnnotationPresent(Class<? extends Annotation> type) { return getAnnotation(type) != null; }
 
     private static final class TypeView<X> extends CdiAnnotated implements AnnotatedType<X> {
         private final TypeLiteral<X> literal;

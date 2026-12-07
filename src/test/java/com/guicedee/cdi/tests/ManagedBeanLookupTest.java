@@ -12,6 +12,7 @@ import com.guicedee.client.services.IGuiceDiscovery;
 import io.vertx.core.Vertx;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.context.NormalScope;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.enterprise.event.Event;
 import jakarta.enterprise.event.NotificationOptions;
@@ -23,6 +24,7 @@ import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.spi.BeanContainer;
 import jakarta.enterprise.inject.spi.BeanManager;
 import jakarta.enterprise.inject.spi.EventMetadata;
+import jakarta.enterprise.util.AnnotationLiteral;
 import jakarta.inject.Inject;
 import jakarta.enterprise.util.Nonbinding;
 import jakarta.inject.Qualifier;
@@ -32,6 +34,7 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.SequencedCollection;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -56,6 +59,10 @@ public class ManagedBeanLookupTest {
     @Dependent
     public static class Outside implements Service {}
 
+    public static class QualifiedClient {
+        @Inject @Region(value = "east", comment = "caller") Service service;
+    }
+
     static class GenericClient<T> {
         @Inject Instance<T> defaults;
     }
@@ -73,6 +80,21 @@ public class ManagedBeanLookupTest {
     interface Repository<J extends Repository<J>> {}
     public static class Ledger implements Repository<Ledger> {}
 
+    @Dependent
+    public static class LedgerList extends ArrayList<Ledger> {}
+
+    @NormalScope
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface LocalScope {}
+
+    @RequestScoped
+    public abstract static class InheritedRequestScope {}
+
+    @LocalScope
+    public abstract static class ScopeOverride extends InheritedRequestScope {}
+
+    public static class UnscopedChild extends ScopeOverride {}
+
     public static class LedgerClient {
         @Inject Instance<Repository<?>> repository;
     }
@@ -82,6 +104,23 @@ public class ManagedBeanLookupTest {
     @Qualifier
     @Retention(RetentionPolicy.RUNTIME)
     public @interface Broadcast {}
+
+    @Qualifier
+    @Retention(RetentionPolicy.CLASS)
+    public @interface ClassOnly {}
+
+    private static final class ClassOnlyLiteral extends AnnotationLiteral<ClassOnly> implements ClassOnly {}
+
+    static class GenericNotice<T> {}
+    static class TextNotice extends GenericNotice<String> {}
+
+    @Dependent
+    public static class OpenNoticeSource<T extends CharSequence> {
+        final Event<T> text;
+        @Inject Event<GenericNotice<T>> generic;
+
+        @Inject OpenNoticeSource(Event<T> text) { this.text = text; }
+    }
 
     static class EventSource<T> {
         @Inject transient Event<Notice<T>> inherited;
@@ -143,6 +182,73 @@ public class ManagedBeanLookupTest {
             notice.receiver().set(request.identity());
             notice.metadata().set(metadata);
         }
+    }
+
+    @Test
+    void matchesRecursiveObserverBoundsAndRejectsTypesOutsideTheIntersection() throws Exception {
+        var method = getClass().getDeclaredMethod("intersection", Number.class);
+        var observed = method.getGenericParameterTypes()[0];
+        var manager = new GuiceCDIBeanManagerAdapterImpl(new GuiceCDIBeanManager());
+        var qualifiers = java.util.Set.<java.lang.annotation.Annotation>of();
+        assertTrue(manager.isMatchingEvent(Integer.class, qualifiers, observed, qualifiers));
+        assertFalse(manager.isMatchingEvent(Number.class, qualifiers, observed, qualifiers));
+        assertFalse(manager.isMatchingEvent(String.class, qualifiers, observed, qualifiers));
+    }
+
+    private static <T extends Number & Comparable<T>> void intersection(T value) {}
+
+    @Test
+    void resolvesTheJava25GenericCollectionType() {
+        String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
+        try {
+            var injector = Guice.createInjector(new GuiceCDIModule());
+            var container = injector.getInstance(BeanContainer.class);
+            var type = new jakarta.enterprise.util.TypeLiteral<SequencedCollection<Ledger>>() {};
+            var selection = container.createInstance().select(type);
+            assertTrue(selection.isResolvable());
+            assertEquals(LedgerList.class, selection.getHandle().getBean().getBeanClass());
+            assertInstanceOf(LedgerList.class, selection.get());
+        } finally {
+            if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
+            else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
+        }
+    }
+
+    @Test
+    void stopsScopeInheritanceAtAnIntermediateScopeDeclaration() {
+        String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
+        try {
+            var injector = Guice.createInjector(new GuiceCDIModule());
+            var container = injector.getInstance(BeanContainer.class);
+            var child = container.createInstance().select(UnscopedChild.class);
+            assertEquals(Dependent.class, child.getHandle().getBean().getScope());
+            assertNotSame(child.get(), child.get());
+            assertNotSame(injector.getInstance(UnscopedChild.class), injector.getInstance(UnscopedChild.class));
+        } finally {
+            if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
+            else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
+        }
+    }
+
+    @Test
+    void matchesCanonicalInjectionArrayTypesWithoutBoxingComponents() {
+        var manager = new GuiceCDIBeanManagerAdapterImpl(new GuiceCDIBeanManager());
+        var qualifiers = java.util.Set.<java.lang.annotation.Annotation>of(Default.Literal.INSTANCE);
+        var strings = TypeLiteral.get(String[].class).getType();
+        var boxed = TypeLiteral.get(Integer[].class).getType();
+        assertTrue(manager.isMatchingBean(java.util.Set.of(String[].class), qualifiers, strings, qualifiers));
+        assertFalse(manager.isMatchingBean(java.util.Set.of(int[].class), qualifiers, boxed, qualifiers));
+    }
+
+    @Test
+    void keepsPrimitiveAndBoxedObserverArraysDistinct() {
+        var manager = new GuiceCDIBeanManagerAdapterImpl(new GuiceCDIBeanManager());
+        var qualifiers = java.util.Set.<java.lang.annotation.Annotation>of();
+        var primitives = TypeLiteral.get(int[].class).getType();
+        var boxed = TypeLiteral.get(Integer[].class).getType();
+        assertFalse(manager.isMatchingEvent(Integer[].class, qualifiers, primitives, qualifiers));
+        assertFalse(manager.isMatchingEvent(int[].class, qualifiers, boxed, qualifiers));
+        assertTrue(manager.isMatchingEvent(int[].class, qualifiers, primitives, qualifiers));
     }
 
     @Test
@@ -222,14 +328,42 @@ public class ManagedBeanLookupTest {
             var bean = container.resolve(container.getBeans(type.getType()));
             assertEquals(Dependent.class, bean.getScope());
             assertNull(bean.getName());
+            var qualified = container.resolve(container.getBeans(type.getType(),
+                    initializer.getQualifiers().toArray(java.lang.annotation.Annotation[]::new)));
+            assertTrue(qualified.getQualifiers().contains(Any.Literal.INSTANCE));
+            assertTrue(qualified.getQualifiers().stream().anyMatch(Broadcast.class::isInstance));
             container.createInstance().select(type).get().fire(new Notice<>("lookup"));
             assertThrows(IllegalArgumentException.class, () -> container.getEvent().fire(new Notice<>("unresolved")));
+            assertThrows(IllegalArgumentException.class, () -> container.getEvent().select(new ClassOnlyLiteral()));
 
             var received = injector.getInstance(EventTrace.class).received;
             assertEquals(5, received.size());
             assertEquals(List.of("text inherited", "number 3"), received.subList(0, 2));
             assertTrue(received.subList(2, 4).containsAll(List.of("text qualified", "east qualified")));
             assertEquals("text lookup", received.getLast());
+        } finally {
+            if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
+            else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked") // A lookup by the raw bean class leaves its type variable open.
+    void preservesOpenEventDeclarationsAndChecksTheFiredType() throws Exception {
+        String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
+        try {
+            var injector = Guice.createInjector(new GuiceCDIModule());
+            var source = injector.getInstance(OpenNoticeSource.class);
+            source.text.fire("a concrete payload within the bound");
+            source.generic.fire(new TextNotice());
+            assertThrows(IllegalArgumentException.class, () -> source.generic.fire(new GenericNotice<>()));
+
+            var container = injector.getInstance(BeanContainer.class);
+            var type = new jakarta.enterprise.util.TypeLiteral<OpenNoticeSource<String>>() {};
+            var bean = container.resolve(container.getBeans(type.getType()));
+            var point = bean.getInjectionPoints().stream()
+                    .filter(candidate -> candidate.getMember().getName().equals("generic")).findFirst().orElseThrow();
+            assertEquals(OpenNoticeSource.class.getDeclaredField("generic").getGenericType(), point.getType());
         } finally {
             if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
             else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
@@ -263,15 +397,35 @@ public class ManagedBeanLookupTest {
         }
     }
 
+    @Test
+    void resolvesCdiInjectionWhilePreservingAnExactGuiceBinding() throws Exception {
+        String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
+        try {
+            var discovered = Guice.createInjector(new GuiceCDIModule());
+            assertInstanceOf(East.class, discovered.getInstance(QualifiedClient.class).service);
+
+            var field = QualifiedClient.class.getDeclaredField("service");
+            var key = Key.get(Service.class, field.getAnnotation(Region.class));
+            var exact = new Outside();
+            var overridden = Guice.createInjector(new GuiceCDIModule(), binder -> binder.bind(key).toInstance(exact));
+            assertSame(exact, overridden.getInstance(QualifiedClient.class).service);
+        } finally {
+            if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
+            else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
+        }
+    }
+
     public static class Index implements IGuiceDiscovery<Index> {
-        public List<Class<?>> classes() { return List.of(East.class, DefaultService.class, Client.class, LedgerClient.class,
-                NoticeSource.class, NoticeObserver.class, RequestTarget.class, AsyncNoticeSource.class, AsyncNoticeObserver.class,
+        public List<Class<?>> classes() { return List.of(East.class, DefaultService.class, Client.class, QualifiedClient.class, LedgerClient.class,
+                NoticeSource.class, OpenNoticeSource.class, NoticeObserver.class, RequestTarget.class,
+                AsyncNoticeSource.class, AsyncNoticeObserver.class, LedgerList.class, UnscopedChild.class,
                 ConstructorInterceptionTest.Subject.class, ConstructorInterceptionTest.RewriteArgument.class,
                 ConstructorInterceptionTest.Batch.class, ConstructorInterceptionTest.Ingredients.class,
                 ConstructorInterceptionTest.CountCalls.class, ConstructorInterceptionTest.ManualInvocation.class,
                 TargetClassInterceptionTest.Echo.class,
                 BeanLifecycleTest.Resource.class, BeanLifecycleTest.RequestResource.class, BeanLifecycleTest.ApplicationResource.class,
                 BeanLifecycleTest.ApplicationClient.class, BeanLifecycleTest.ResourceOwner.class, BeanLifecycleTest.Callbacks.class,
+                BeanLifecycleTest.FailingDestroy.class,
                 BeanLifecycleTest.TransientClient.class, BeanLifecycleTest.FailingInitializer.class,
                 BeanLifecycleTest.ApplicationEvents.class, BeanLifecycleTest.ApplicationDestroyedObserver.class,
                 BeanLifecycleTest.InterceptorArgument.class, BeanLifecycleTest.Listener.class); }

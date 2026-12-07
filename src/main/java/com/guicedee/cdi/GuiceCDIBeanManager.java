@@ -58,6 +58,21 @@ public class GuiceCDIBeanManager {
     @com.google.inject.Inject
     public GuiceCDIBeanManager(Injector injector) { this.injector = injector; }
 
+    <T> T withExtensions(java.util.function.Supplier<T> action) {
+        var binding = injector == null ? null : injector.getExistingBinding(Key.get(BceDeployment.class));
+        return binding == null ? action.get() : binding.getProvider().get().using(action);
+    }
+
+    Set<Bean<?>> syntheticBeans() {
+        var binding = injector == null ? null : injector.getExistingBinding(Key.get(BceSynthesis.class));
+        return binding == null ? Set.of() : new LinkedHashSet<>(binding.getProvider().get().beans());
+    }
+
+    Set<Bean<?>> producerBeans() {
+        var binding = injector == null ? null : injector.getExistingBinding(Key.get(ProducerMethods.class));
+        return binding == null ? Set.of() : binding.getProvider().get().beans();
+    }
+
     CdiLifecycle lifecycle() {
         var binding = injector == null ? null : injector.getExistingBinding(Key.get(CdiLifecycle.class));
         return binding == null ? null : binding.getProvider().get();

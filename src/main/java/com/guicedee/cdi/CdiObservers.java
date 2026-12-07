@@ -30,24 +30,26 @@ import java.util.function.Supplier;
 
 /** Observers belonging to this injector's discovered bean archive. */
 final class CdiObservers {
-    private final List<Observer> methods;
+    private final List<Notification> methods;
+    private final BceDeployment extensions;
     private final Provider<Injector> injector;
     private final ScopedValue<EventMetadata> metadata = ScopedValue.newInstance();
 
-    private CdiObservers(List<Observer> methods, Provider<Injector> injector) {
+    private CdiObservers(List<Notification> methods, Provider<Injector> injector, BceDeployment extensions) {
         this.methods = List.copyOf(methods);
         this.injector = injector;
+        this.extensions = extensions;
     }
 
-    static void configure(Binder binder) {
+    static List<Notification> discover(Provider<Injector> injector) {
         var declaring = new HashSet<>(Discovery.classesWithParameterAnnotation(Observes.class));
         declaring.addAll(Discovery.classesWithParameterAnnotation(ObservesAsync.class));
-        var methods = new ArrayList<Observer>();
-        var injector = binder.getProvider(Injector.class);
+        declaring.addAll(BceDeployment.additionalClasses());
+        var methods = new ArrayList<Notification>();
         if (!declaring.isEmpty()) {
             for (var owner : ManagedBean.discoverClasses()) {
                 var stereotypes = ManagedBean.stereotypes(owner);
-                if (ManagedBean.isAlternative(owner, stereotypes) && !owner.isAnnotationPresent(Priority.class)) continue;
+                if (!ManagedBean.enabled(owner, stereotypes)) continue;
                 for (Class<?> base = owner; base != null; base = base.getSuperclass()) {
                     if (!declaring.contains(base)) continue;
                     for (Method method : base.getDeclaredMethods()) {
@@ -63,9 +65,18 @@ final class CdiObservers {
                 }
             }
         }
+        return methods;
+    }
+
+    static void configure(Binder binder, Provider<Injector> injector, List<Notification> methods, BceDeployment extensions) {
         methods.sort(Comparator.comparingInt(ObserverMethod::getPriority));
-        var observers = new CdiObservers(methods, injector);
-        binder.bind(CdiObservers.class).toInstance(observers);
+        var observers = new CdiObservers(methods, injector, extensions);
+        binder.bind(CdiObservers.class).toProvider(() -> {
+            var active = injector.get();
+            for (var observer : observers.methods)
+                if (observer instanceof Observer method) method.call.validateObserverArguments(active);
+            return observers;
+        }).asEagerSingleton();
         binder.bind(EventMetadata.class).toProvider(observers::currentMetadata);
         binder.bind(EventMetadata.class).annotatedWith(Default.class).to(EventMetadata.class);
         binder.bind(EventMetadata.class).annotatedWith(Any.class).to(EventMetadata.class);
@@ -75,7 +86,7 @@ final class CdiObservers {
         return metadata.orElseThrow(() -> new IllegalStateException("EventMetadata requires an observer notification"));
     }
 
-    private static boolean inherited(Class<?> owner, Method method) {
+    static boolean inherited(Class<?> owner, Method method) {
         Class<?> base = method.getDeclaringClass();
         if (owner == base) return true;
         int modifiers = method.getModifiers();
@@ -94,7 +105,7 @@ final class CdiObservers {
     Set<ObserverMethod<? super Object>> resolve(Type eventType, Set<Annotation> qualifiers) {
         var matches = new LinkedHashSet<ObserverMethod<? super Object>>();
         for (var method : methods) {
-            if (method.matches(eventType, qualifiers)) matches.add(method);
+            if (extensions.using(() -> method.matches(eventType, qualifiers))) matches.add(method);
         }
         return Collections.unmodifiableSet(matches);
     }
@@ -102,14 +113,14 @@ final class CdiObservers {
     void notifySync(Object event, EventMetadata current, Set<Annotation> qualifiers) {
         ScopedValue.where(metadata, current).run(() -> {
             for (var observer : methods) {
-                if (!observer.isAsync() && observer.matches(current.getType(), qualifiers))
-                    observer.notify(event, ObserverException::new);
+                if (!observer.isAsync() && extensions.using(() -> observer.matches(current.getType(), qualifiers)))
+                    observer.notify(event, current, ObserverException::new);
             }
         });
     }
 
     <U> CompletableFuture<U> notifyAsync(U event, EventMetadata current, Set<Annotation> qualifiers, Executor executor) {
-        var observers = methods.stream().filter(observer -> observer.isAsync() && observer.matches(current.getType(), qualifiers)).toList();
+        var observers = methods.stream().filter(observer -> observer.isAsync() && extensions.using(() -> observer.matches(current.getType(), qualifiers))).toList();
         if (observers.isEmpty()) return CompletableFuture.completedFuture(event);
 
         var loader = Thread.currentThread().getContextClassLoader();
@@ -124,7 +135,7 @@ final class CdiObservers {
                 thread.setContextClassLoader(loader);
                 scope.enter();
                 try {
-                    ScopedValue.where(metadata, current).run(() -> notifyAsyncObservers(event, observers));
+                    ScopedValue.where(metadata, current).run(() -> notifyAsyncObservers(event, current, observers));
                     return event;
                 } finally {
                     scope.exit();
@@ -138,11 +149,11 @@ final class CdiObservers {
                 : CompletableFuture.supplyAsync(notification, executor);
     }
 
-    private static void notifyAsyncObservers(Object event, List<Observer> observers) {
+    private static void notifyAsyncObservers(Object event, EventMetadata current, List<Notification> observers) {
         CompletionException failure = null;
         for (var observer : observers) {
             try {
-                observer.notify(event, CheckedObserverFailure::new);
+                observer.notify(event, current, CheckedObserverFailure::new);
             } catch (RuntimeException | Error exception) {
                 if (failure == null) failure = new CompletionException("Asynchronous CDI observer failed", null);
                 failure.addSuppressed(exception instanceof CheckedObserverFailure ? exception.getCause() : exception);
@@ -155,13 +166,22 @@ final class CdiObservers {
         CheckedObserverFailure(Throwable cause) { super(cause); }
     }
 
-    private record Observer(CdiCallbackMethod call, Provider<Injector> injector) implements ObserverMethod<Object> {
-        private <A extends Annotation> A annotation(Class<A> type) {
-            return call.method.getParameters()[call.position].getAnnotation(type);
-        }
-        private boolean matches(Type type, Set<Annotation> qualifiers) {
+    interface Notification extends ObserverMethod<Object> {
+        void notify(Object event, EventMetadata metadata, Function<Throwable, ? extends RuntimeException> checkedFailure);
+
+        default boolean matches(Type type, Set<Annotation> qualifiers) {
             return CdiEvent.matchesObservedType(type, getObservedType())
                     && CdiCallbackMethod.matchesQualifiers(qualifiers, getObservedQualifiers());
+        }
+    }
+
+    record Observer(CdiCallbackMethod call, Provider<Injector> injector, Observes sync, ObservesAsync async,
+                    Priority priority) implements Notification {
+        Observer(CdiCallbackMethod call, Provider<Injector> injector) {
+            this(call, injector,
+                    BceDeployment.annotation(call.method.getParameters()[call.position], Observes.class),
+                    BceDeployment.annotation(call.method.getParameters()[call.position], ObservesAsync.class),
+                    BceDeployment.annotation(call.method.getParameters()[call.position], Priority.class));
         }
         @Override public Class<?> getBeanClass() { return call.owner; }
         @Override public jakarta.enterprise.inject.spi.Bean<?> getDeclaringBean() {
@@ -169,15 +189,14 @@ final class CdiObservers {
         }
         @Override public Type getObservedType() { return call.payloadType; }
         @Override public Set<Annotation> getObservedQualifiers() { return call.qualifiers; }
-        @Override public boolean isAsync() { return annotation(ObservesAsync.class) != null; }
+        @Override public boolean isAsync() { return async != null; }
         @Override public Reception getReception() {
-            return isAsync() ? annotation(ObservesAsync.class).notifyObserver() : annotation(Observes.class).notifyObserver();
+            return isAsync() ? async.notifyObserver() : sync.notifyObserver();
         }
         @Override public TransactionPhase getTransactionPhase() {
-            return isAsync() ? TransactionPhase.IN_PROGRESS : annotation(Observes.class).during();
+            return isAsync() ? TransactionPhase.IN_PROGRESS : sync.during();
         }
         @Override public int getPriority() {
-            var priority = annotation(Priority.class);
             return priority == null ? DEFAULT_PRIORITY : priority.value();
         }
         @Override public void notify(Object event) {
@@ -188,9 +207,9 @@ final class CdiObservers {
         }
         private void notify(Object event, EventMetadata current) {
             var observers = injector.get().getInstance(CdiObservers.class);
-            ScopedValue.where(observers.metadata, current).run(() -> notify(event, ObserverException::new));
+            ScopedValue.where(observers.metadata, current).run(() -> notify(event, current, ObserverException::new));
         }
-        private void notify(Object event, Function<Throwable, ? extends RuntimeException> checkedFailure) {
+        @Override public void notify(Object event, EventMetadata current, Function<Throwable, ? extends RuntimeException> checkedFailure) {
             var active = injector.get();
             Object receiver = null;
             if (!Modifier.isStatic(call.method.getModifiers())) {

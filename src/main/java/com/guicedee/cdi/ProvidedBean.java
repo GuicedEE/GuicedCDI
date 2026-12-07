@@ -38,13 +38,11 @@ record ProvidedBean<T>(Object identity, Class<?> getBeanClass, Class<? extends A
         return value;
     }
     @Override public void destroy(T instance, CreationalContext<T> ctx) {
-        try {
+        CdiLifecycle.destroyContextual(() -> {
             var creation = ctx instanceof CdiCreationalContext<?> owned ? owned : null;
             var product = creation == null ? null : creation.product(this, instance);
             if (getScope == jakarta.enterprise.context.Dependent.class && product != null) creation.dispose(product);
             else destroyer.accept(this, instance);
-        } finally {
-            ctx.release();
-        }
+        }, ctx);
     }
 }

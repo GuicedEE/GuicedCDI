@@ -13,13 +13,13 @@ import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.event.ObservesAsync;
 import jakarta.enterprise.inject.Default;
 import jakarta.enterprise.inject.Disposes;
+import jakarta.enterprise.inject.Intercepted;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
 import jakarta.enterprise.inject.Vetoed;
 import jakarta.enterprise.inject.spi.DefinitionException;
 import jakarta.enterprise.inject.spi.EventMetadata;
 import jakarta.inject.Inject;
-import jakarta.inject.Qualifier;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.*;
@@ -27,6 +27,27 @@ import java.util.*;
 
 /** Contributes the exact parameterized CDI built-in keys used by Guiced injection sites. */
 final class BuiltinBindings {
+    static void validateBeanMetadata(TypeLiteral<?> type, AnnotatedElement point, Type declaringType,
+                                     boolean interceptor) {
+        var raw = type.getRawType();
+        var interceptorMetadata = raw == jakarta.enterprise.inject.spi.Interceptor.class;
+        if (raw != jakarta.enterprise.inject.spi.Bean.class && !interceptorMetadata) return;
+        var qualifiers = CdiCallbackMethod.requiredQualifiers(point);
+        boolean defaultMetadata = qualifiers.equals(Set.of(Default.Literal.INSTANCE));
+        boolean interceptedMetadata = !interceptorMetadata && qualifiers.size() == 1
+                && qualifiers.iterator().next().annotationType() == Intercepted.class;
+        if (!defaultMetadata && !interceptedMetadata) return;
+        if ((!interceptor && (interceptorMetadata || interceptedMetadata)) || declaringType == null
+                || !(type.getType() instanceof ParameterizedType parameterized))
+            throw new DefinitionException("Illegal CDI bean metadata injection point: " + point);
+        var argument = parameterized.getActualTypeArguments()[0];
+        if (interceptedMetadata && argument instanceof java.lang.reflect.WildcardType wildcard
+                && wildcard.getLowerBounds().length == 0 && Arrays.equals(wildcard.getUpperBounds(), new Type[]{Object.class}))
+            return;
+        if (!interceptedMetadata && argument.equals(declaringType)) return;
+        throw new DefinitionException("Invalid CDI bean metadata type " + type + " at " + point);
+    }
+
     private final Binder binder;
     private final Provider<GuiceCDIBeanManagerAdapterImpl> manager;
     private final Provider<CdiLifecycle> lifecycle;
@@ -118,8 +139,7 @@ final class BuiltinBindings {
     }
 
     private void bind(TypeLiteral<?> owner, AnnotatedElement point, TypeLiteral<?> requested, boolean observer) {
-        var qualifiers = Arrays.stream(point.getAnnotations())
-                .filter(a -> a.annotationType().isAnnotationPresent(Qualifier.class)).toList();
+        var qualifiers = List.copyOf(CdiCallbackMethod.qualifiers(point));
         if (requested.getRawType() == EventMetadata.class) {
             if (!observer && (qualifiers.isEmpty() || qualifiers.size() == 1 && qualifiers.getFirst() instanceof Default))
                 throw new DefinitionException("EventMetadata may only be injected into an observer method: " + point);
@@ -129,28 +149,28 @@ final class BuiltinBindings {
             throw new DefinitionException("An injected " + requested.getRawType().getSimpleName()
                     + " requires a type argument at " + point);
         Type argument = parameterized.getActualTypeArguments()[0];
-        // An open generic owner has no Guice key until a concrete subtype supplies its type arguments.
-        if (GuiceCDIBeanManager.hasTypeVariable(argument)) return;
+        boolean open = GuiceCDIBeanManager.hasTypeVariable(argument);
         if (requested.getRawType() == Event.class) {
-            @SuppressWarnings("unchecked")
-            var literal = (TypeLiteral<Event<?>>) requested;
-            var key = Key.get(literal, BindingAnnotationsProvision.eventSite(owner.getRawType(), point));
+            var key = BindingAnnotationsProvision.eventKey(requested, owner.getRawType(), point);
             var selection = Set.copyOf(qualifiers);
             if (bound.add(key)) binder.bind(key).toProvider(() -> {
                 var container = manager.get();
-                var site = new CdiInjectionPoint(container.managedBean(owner.getRawType()), owner, point, requested.getType());
+                var site = container.withExtensions(() ->
+                        new CdiInjectionPoint(container.managedBean(owner.getRawType()), owner, point, requested.getType()));
                 return new CdiEvent<>(container, argument, selection, site);
             });
-            if (qualifiers.size() <= 1) {
-                var lookup = key(literal, qualifiers);
+            if (!open && qualifiers.size() <= 1) {
+                var lookup = key(key.getTypeLiteral(), qualifiers);
                 if (bound.add(lookup)) binder.bind(lookup).toProvider(() -> new CdiEvent<>(manager.get(), argument, selection));
             }
-        } else if (qualifiers.size() <= 1) {
-            @SuppressWarnings("unchecked")
-            var literal = (TypeLiteral<Instance<?>>) requested;
-            var key = key(literal, qualifiers);
+        } else if (!open) {
+            @SuppressWarnings("unchecked") // The selected key keeps the Instance<T> type.
+            var key = qualifiers.size() > 1 || BceDeployment.changed(point)
+                    ? (Key<Instance<?>>) BindingAnnotationsProvision.dependencyKey(owner, requested, point)
+                    : key((TypeLiteral<Instance<?>>) requested, qualifiers);
             Set<Annotation> required = qualifiers.isEmpty() ? Set.of(Default.Literal.INSTANCE) : Set.copyOf(qualifiers);
-            if (bound.add(key)) binder.bind(key).toProvider(() -> CdiInstance.injected(manager.get(), argument, required, lifecycle.get()));
+            if (bound.add(key)) binder.bind(key).toProvider(() -> CdiInstance.injected(manager.get(), argument, required, lifecycle.get(),
+                    CdiInjectionPoint.from(manager.get(), lifecycle.get().currentDependency())));
         }
     }
 
