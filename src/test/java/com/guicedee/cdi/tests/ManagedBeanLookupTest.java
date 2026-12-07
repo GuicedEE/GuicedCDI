@@ -146,6 +146,30 @@ public class ManagedBeanLookupTest {
     }
 
     @Test
+    void matchesRecursiveObserverBoundsAndRejectsTypesOutsideTheIntersection() throws Exception {
+        var method = getClass().getDeclaredMethod("intersection", Number.class);
+        var observed = method.getGenericParameterTypes()[0];
+        var manager = new GuiceCDIBeanManagerAdapterImpl(new GuiceCDIBeanManager());
+        var qualifiers = java.util.Set.<java.lang.annotation.Annotation>of();
+        assertTrue(manager.isMatchingEvent(Integer.class, qualifiers, observed, qualifiers));
+        assertFalse(manager.isMatchingEvent(Number.class, qualifiers, observed, qualifiers));
+        assertFalse(manager.isMatchingEvent(String.class, qualifiers, observed, qualifiers));
+    }
+
+    private static <T extends Number & Comparable<T>> void intersection(T value) {}
+
+    @Test
+    void keepsPrimitiveAndBoxedObserverArraysDistinct() {
+        var manager = new GuiceCDIBeanManagerAdapterImpl(new GuiceCDIBeanManager());
+        var qualifiers = java.util.Set.<java.lang.annotation.Annotation>of();
+        var primitives = TypeLiteral.get(int[].class).getType();
+        var boxed = TypeLiteral.get(Integer[].class).getType();
+        assertFalse(manager.isMatchingEvent(Integer[].class, qualifiers, primitives, qualifiers));
+        assertFalse(manager.isMatchingEvent(int[].class, qualifiers, boxed, qualifiers));
+        assertTrue(manager.isMatchingEvent(int[].class, qualifiers, primitives, qualifiers));
+    }
+
+    @Test
     void asyncNotificationIsolatesAndClosesItsRequestOnAnInlineExecutor() throws Exception {
         String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
         var vertx = Vertx.vertx();

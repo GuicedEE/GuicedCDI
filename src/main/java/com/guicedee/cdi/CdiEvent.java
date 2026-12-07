@@ -8,10 +8,13 @@ import jakarta.enterprise.inject.Default;
 import jakarta.enterprise.inject.spi.InjectionPoint;
 import jakarta.enterprise.util.TypeLiteral;
 import java.lang.annotation.Annotation;
+import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
 import java.lang.reflect.WildcardType;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
@@ -63,14 +66,27 @@ final class CdiEvent<T> implements Event<T> {
     }
 
     static boolean matchesObservedType(Type event, Type observed) {
+        return matchesObservedType(event, observed, new HashSet<>());
+    }
+
+    private static boolean matchesObservedType(Type event, Type observed, Set<VariableMatch> resolving) {
         var candidate = TypeToken.of(event).wrap();
         if (TypeToken.of(observed).wrap().isSupertypeOf(candidate)) return true;
+        if (observed instanceof TypeVariable<?> variable) return matchesBounds(event, variable, resolving);
+        if (observed instanceof GenericArrayType array) {
+            var component = candidate.getComponentType();
+            if (component == null) return false;
+            var observedComponent = array.getGenericComponentType();
+            if (component.isPrimitive() || observedComponent instanceof Class<?> raw && raw.isPrimitive())
+                return component.getType().equals(observedComponent);
+            return matchesObservedType(component.getType(), observedComponent, resolving);
+        }
         if (!(observed instanceof ParameterizedType parameterized)) return false;
-        return candidate.getTypes().stream().anyMatch(view -> matchesParameterizedType(view.getType(), parameterized));
+        return candidate.getTypes().stream().anyMatch(view -> matchesParameterizedType(view.getType(), parameterized, resolving));
     }
 
     // CDI applies observer assignability recursively to nested type arguments with the same raw type.
-    private static boolean matchesParameterizedType(Type event, ParameterizedType observed) {
+    private static boolean matchesParameterizedType(Type event, ParameterizedType observed, Set<VariableMatch> resolving) {
         if (!(event instanceof ParameterizedType actual) || !actual.getRawType().equals(observed.getRawType())) return false;
         if (!Objects.equals(actual.getOwnerType(), observed.getOwnerType())) return false;
         var arguments = actual.getActualTypeArguments();
@@ -81,10 +97,25 @@ final class CdiEvent<T> implements Event<T> {
             if (expected[i] instanceof WildcardType wildcard
                     && Arrays.stream(wildcard.getUpperBounds()).allMatch(bound -> TypeToken.of(bound).isSupertypeOf(argument))
                     && Arrays.stream(wildcard.getLowerBounds()).allMatch(bound -> TypeToken.of(bound).isSubtypeOf(argument))) continue;
-            if (expected[i] instanceof ParameterizedType nested && matchesParameterizedType(argument, nested)) continue;
+            if (expected[i] instanceof TypeVariable<?> variable && matchesBounds(argument, variable, resolving)) continue;
+            if (expected[i] instanceof ParameterizedType nested && matchesParameterizedType(argument, nested, resolving)) continue;
+            if (expected[i] instanceof GenericArrayType && matchesObservedType(argument, expected[i], resolving)) continue;
             return false;
         }
         return true;
+    }
+
+    private record VariableMatch(Type event, TypeVariable<?> variable) {}
+
+    private static boolean matchesBounds(Type event, TypeVariable<?> variable, Set<VariableMatch> resolving) {
+        // A bound can refer back to its own variable, for example T extends Comparable<T>.
+        var match = new VariableMatch(event, variable);
+        if (!resolving.add(match)) return true;
+        try {
+            return Arrays.stream(variable.getBounds()).allMatch(bound -> matchesObservedType(event, bound, resolving));
+        } finally {
+            resolving.remove(match);
+        }
     }
 
     private <U extends T> Event<U> selection(Type subtype, Annotation[] additional) {

@@ -65,7 +65,11 @@ final class CdiObservers {
         }
         methods.sort(Comparator.comparingInt(ObserverMethod::getPriority));
         var observers = new CdiObservers(methods, injector);
-        binder.bind(CdiObservers.class).toInstance(observers);
+        binder.bind(CdiObservers.class).toProvider(() -> {
+            var active = injector.get();
+            for (var observer : observers.methods) observer.call.validateObserverArguments(active);
+            return observers;
+        }).asEagerSingleton();
         binder.bind(EventMetadata.class).toProvider(observers::currentMetadata);
         binder.bind(EventMetadata.class).annotatedWith(Default.class).to(EventMetadata.class);
         binder.bind(EventMetadata.class).annotatedWith(Any.class).to(EventMetadata.class);

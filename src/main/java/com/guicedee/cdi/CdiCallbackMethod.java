@@ -6,20 +6,26 @@ import com.google.inject.Key;
 import com.google.inject.TypeLiteral;
 import com.guicedee.cdi.implementations.BindingAnnotationsProvision;
 import jakarta.enterprise.event.Event;
+import jakarta.enterprise.inject.AmbiguousResolutionException;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.event.ObservesAsync;
 import jakarta.enterprise.inject.Disposes;
+import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
+import jakarta.enterprise.inject.UnsatisfiedResolutionException;
 import jakarta.inject.Inject;
 import jakarta.enterprise.inject.spi.DefinitionException;
+import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.inject.Qualifier;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.*;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /** A CDI method with one caller-supplied parameter. Guice supplies the remaining parameters. */
 final class CdiCallbackMethod {
@@ -29,6 +35,8 @@ final class CdiCallbackMethod {
     final Type payloadType;
     final Set<Annotation> qualifiers;
     private final Key<?>[] arguments;
+    private final List<TypeLiteral<?>> types;
+    private final boolean observer;
 
     static CdiCallbackMethod find(Class<?> owner, Method method, Class<? extends Annotation> marker) {
         var parameters = method.getParameters();
@@ -42,7 +50,7 @@ final class CdiCallbackMethod {
         if (position < 0) return null;
         if (marked != 1 || method.isAnnotationPresent(Produces.class) || method.isAnnotationPresent(Inject.class))
             throw new DefinitionException("Conflicting CDI callback annotations on " + method);
-        return new CdiCallbackMethod(owner, method, position);
+        return new CdiCallbackMethod(owner, method, position, marker != Disposes.class);
     }
 
     static boolean matches(Type type, Set<Annotation> qualifiers, Type requiredType, Set<Annotation> required) {
@@ -54,11 +62,12 @@ final class CdiCallbackMethod {
                 q instanceof Any || qualifiers.stream().anyMatch(a -> CdiAroundInvoke.equivalent(q, a)));
     }
 
-    private CdiCallbackMethod(Class<?> owner, Method method, int position) {
+    private CdiCallbackMethod(Class<?> owner, Method method, int position, boolean observer) {
         this.owner = owner;
         this.method = method;
         this.position = position;
-        var types = TypeLiteral.get(owner).getParameterTypes(method);
+        this.observer = observer;
+        types = TypeLiteral.get(owner).getParameterTypes(method);
         var parameters = method.getParameters();
         payloadType = types.get(position).getType();
         qualifiers = qualifiers(parameters[position]);
@@ -66,6 +75,9 @@ final class CdiCallbackMethod {
         arguments = new Key<?>[parameters.length];
         for (int i = 0; i < parameters.length; i++) {
             if (i == position) continue;
+            if (observer && types.get(i).getType() instanceof TypeVariable<?>)
+                throw new DefinitionException("A type variable cannot be an observer injection point: " + parameters[i]);
+            if (observer && GuiceCDIBeanManager.hasTypeVariable(types.get(i).getType())) continue;
             if (types.get(i).getRawType() == Event.class) {
                 arguments[i] = Key.get(types.get(i), BindingAnnotationsProvision.eventSite(owner, parameters[i]));
                 continue;
@@ -81,6 +93,18 @@ final class CdiCallbackMethod {
         for (var annotation : site.getAnnotations())
             if (annotation.annotationType().isAnnotationPresent(Qualifier.class)) result.add(annotation);
         return Set.copyOf(result);
+    }
+
+    void validateObserverArguments(Injector injector) {
+        var parameters = method.getParameters();
+        for (int i = 0; i < arguments.length; i++) {
+            if (i == position) continue;
+            try {
+                observerArgument(injector, i);
+            } catch (UnsatisfiedResolutionException | AmbiguousResolutionException failure) {
+                throw new DeploymentException("Cannot resolve observer injection point " + parameters[i] + " on " + method, failure);
+            }
+        }
     }
 
     void invoke(Injector injector, Object payload, Object existingReceiver,
@@ -113,18 +137,36 @@ final class CdiCallbackMethod {
     }
 
     private Object argument(Injector injector, int index) {
+        if (observer) return observerArgument(injector, index).get();
         var key = arguments[index];
         if (key != null && (injector.getExistingBinding(key) != null
                 || key.getAnnotationType() == null && !Modifier.isAbstract(key.getTypeLiteral().getRawType().getModifiers())))
             return injector.getInstance(key);
         var manager = injector.getInstance(GuiceCDIBeanManagerAdapterImpl.class);
         var required = qualifiers(method.getParameters()[index]).toArray(Annotation[]::new);
-        var type = TypeLiteral.get(owner).getParameterTypes(method).get(index).getType();
+        var type = types.get(index).getType();
         var bean = manager.resolve(manager.getBeans(type, required));
         if (bean == null) {
             if (key != null) return injector.getInstance(key);
-            throw new jakarta.enterprise.inject.UnsatisfiedResolutionException("No bean for " + method.getParameters()[index]);
+            throw new UnsatisfiedResolutionException("No bean for " + method.getParameters()[index]);
         }
         return manager.getReference(bean, type, manager.createCreationalContext(bean));
+    }
+
+    private Supplier<?> observerArgument(Injector injector, int index) {
+        var literal = types.get(index);
+        var key = arguments[index];
+        // These providers retain the actual Event site or the injected Instance's dependent lifetime.
+        if (key != null && (literal.getRawType() == Event.class || literal.getRawType() == Instance.class)) {
+            var binding = injector.getExistingBinding(key);
+            if (binding != null) return binding.getProvider()::get;
+        }
+        var manager = injector.getInstance(GuiceCDIBeanManagerAdapterImpl.class);
+        var parameter = method.getParameters()[index];
+        var required = qualifiers(parameter).toArray(Annotation[]::new);
+        var type = literal.getType();
+        var bean = manager.resolve(manager.getBeans(type, required));
+        if (bean == null) throw new UnsatisfiedResolutionException("No bean for " + parameter);
+        return () -> manager.getReference(bean, type, manager.createCreationalContext(bean));
     }
 }

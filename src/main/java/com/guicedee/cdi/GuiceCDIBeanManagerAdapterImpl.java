@@ -47,6 +47,7 @@ public class GuiceCDIBeanManagerAdapterImpl extends GuiceCDIBeanManagerAdapter {
             Set<Annotation> eventQualifiers,
             Type observedEventType,
             Set<Annotation> observedEventQualifiers) {
-        return CdiCallbackMethod.matches(eventType, eventQualifiers, observedEventType, observedEventQualifiers);
+        return CdiEvent.matchesObservedType(eventType, observedEventType)
+                && CdiCallbackMethod.matchesQualifiers(eventQualifiers, observedEventQualifiers);
     }
 }
