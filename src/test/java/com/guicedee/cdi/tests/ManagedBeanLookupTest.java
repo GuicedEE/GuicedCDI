@@ -7,10 +7,16 @@ import com.google.inject.TypeLiteral;
 import com.guicedee.cdi.GuiceCDIModule;
 import com.guicedee.cdi.GuiceCDIBeanManager;
 import com.guicedee.cdi.GuiceCDIBeanManagerAdapterImpl;
+import com.guicedee.client.scopes.CallScoper;
 import com.guicedee.client.services.IGuiceDiscovery;
+import io.vertx.core.Vertx;
+import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.context.RequestScoped;
 import jakarta.enterprise.event.Event;
+import jakarta.enterprise.event.NotificationOptions;
 import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.event.ObservesAsync;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Default;
 import jakarta.enterprise.inject.Instance;
@@ -25,6 +31,8 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -106,6 +114,61 @@ public class ManagedBeanLookupTest {
         }
     }
 
+    record AsyncNotice(AtomicReference<RequestTarget> receiver) {}
+
+    @RequestScoped
+    public static class RequestTarget {
+        boolean destroyed;
+
+        public RequestTarget identity() { return this; }
+
+        @PreDestroy void destroy() { destroyed = true; }
+    }
+
+    @Dependent
+    public static class AsyncNoticeObserver {
+        void notify(@ObservesAsync AsyncNotice notice, RequestTarget request) {
+            notice.receiver().set(request.identity());
+        }
+    }
+
+    @Test
+    void asyncNotificationIsolatesAndClosesItsRequestOnAnInlineExecutor() throws Exception {
+        String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
+        var vertx = Vertx.vertx();
+        try {
+            var injector = Guice.createInjector(new GuiceCDIModule(), binder -> binder.bind(Vertx.class).toInstance(vertx));
+            var scope = injector.getInstance(CallScoper.class);
+            var request = injector.getInstance(RequestTarget.class);
+            var event = injector.getInstance(BeanContainer.class).getEvent().select(AsyncNotice.class);
+            vertx.executeBlocking(() -> {
+                scope.enter();
+                try {
+                    var caller = request.identity();
+                    var notice = new AsyncNotice(new AtomicReference<>());
+                    assertSame(notice, event.fireAsync(notice, NotificationOptions.ofExecutor(Runnable::run))
+                            .toCompletableFuture().join());
+                    var observer = notice.receiver().get();
+                    assertNotNull(observer);
+                    assertNotSame(caller, observer);
+                    assertTrue(observer.destroyed);
+                    assertSame(caller, request.identity());
+                    assertFalse(caller.destroyed);
+                    return null;
+                } finally {
+                    scope.exit();
+                }
+            }).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        } finally {
+            try {
+                vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            } finally {
+                if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
+                else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
+            }
+        }
+    }
+
     @Test
     void resolvesExactEventKeysForGenericInjectionPointsAndLookup() {
         String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
@@ -176,7 +239,7 @@ public class ManagedBeanLookupTest {
 
     public static class Index implements IGuiceDiscovery<Index> {
         public List<Class<?>> classes() { return List.of(East.class, DefaultService.class, Client.class, LedgerClient.class,
-                NoticeSource.class, NoticeObserver.class,
+                NoticeSource.class, NoticeObserver.class, RequestTarget.class, AsyncNoticeObserver.class,
                 ConstructorInterceptionTest.Subject.class, ConstructorInterceptionTest.RewriteArgument.class,
                 ConstructorInterceptionTest.Batch.class, ConstructorInterceptionTest.Ingredients.class,
                 ConstructorInterceptionTest.CountCalls.class, ConstructorInterceptionTest.ManualInvocation.class,

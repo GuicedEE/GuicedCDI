@@ -70,27 +70,44 @@ class ManagedBean<T> implements Bean<T> {
         return Set.copyOf(beans);
     }
 
+    static Set<Class<? extends Annotation>> stereotypes(Class<?> type) {
+        Set<Class<? extends Annotation>> stereotypes = new LinkedHashSet<>();
+        for (var annotation : type.getAnnotations()) {
+            var marker = annotation.annotationType();
+            if (marker.isAnnotationPresent(Stereotype.class)) stereotypes.add(marker);
+        }
+        return stereotypes;
+    }
+
+    static boolean isAlternative(Class<?> type, Set<Class<? extends Annotation>> stereotypes) {
+        return type.isAnnotationPresent(Alternative.class)
+                || stereotypes.stream().anyMatch(s -> s.isAnnotationPresent(Alternative.class));
+    }
+
+    static Class<? extends Annotation> scope(Class<?> type, Set<Class<? extends Annotation>> stereotypes) {
+        Class<? extends Annotation> scope = null;
+        for (var annotation : type.getAnnotations()) {
+            if (isScope(annotation.annotationType())) scope = annotation.annotationType();
+        }
+        if (scope == null) {
+            for (var stereotype : stereotypes)
+                for (var annotation : stereotype.getAnnotations())
+                    if (isScope(annotation.annotationType())) scope = annotation.annotationType();
+        }
+        return scope == null ? Dependent.class : scope;
+    }
+
     ManagedBean(Class<T> type, GuiceCDIBeanManager manager) {
         this.type = type;
         this.manager = manager;
         Set<Annotation> bindings = new LinkedHashSet<>();
-        Set<Class<? extends Annotation>> declaredStereotypes = new LinkedHashSet<>();
-        Class<? extends Annotation> declaredScope = null;
         for (Annotation annotation : type.getAnnotations()) {
-            var marker = annotation.annotationType();
-            if (marker.isAnnotationPresent(Qualifier.class)) bindings.add(annotation);
-            if (marker.isAnnotationPresent(Stereotype.class)) declaredStereotypes.add(marker);
-            if (isScope(marker)) declaredScope = marker;
+            if (annotation.annotationType().isAnnotationPresent(Qualifier.class)) bindings.add(annotation);
         }
-        if (declaredScope == null) {
-            for (var stereotype : declaredStereotypes)
-                for (var annotation : stereotype.getAnnotations())
-                    if (isScope(annotation.annotationType())) declaredScope = annotation.annotationType();
-        }
-        scope = declaredScope == null ? Dependent.class : declaredScope;
+        var declaredStereotypes = stereotypes(type);
+        scope = scope(type, declaredStereotypes);
         stereotypes = Set.copyOf(declaredStereotypes);
-        alternative = type.isAnnotationPresent(Alternative.class)
-                || stereotypes.stream().anyMatch(s -> s.isAnnotationPresent(Alternative.class));
+        alternative = isAlternative(type, stereotypes);
         Named named = type.getAnnotation(Named.class);
         String simple = type.getSimpleName();
         boolean defaultName = named == null ? stereotypes.stream().anyMatch(s -> s.isAnnotationPresent(Named.class))

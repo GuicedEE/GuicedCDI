@@ -132,8 +132,12 @@ final class ProducerMethods {
                     result = ((Method) member).invoke(receiver, arguments);
                 }
                 @SuppressWarnings("unchecked") T value = (T) result;
-                if (!matches.isEmpty() && value != null)
-                    active.getInstance(CdiLifecycle.class).produced(key, value, product -> matches.getFirst().invoke(active, product, null, false));
+                if (!matches.isEmpty() && value != null) {
+                    var disposer = matches.getFirst();
+                    active.getInstance(CdiLifecycle.class).produced(key, value, product ->
+                            disposer.invoke(active, product, null,
+                                    cause -> new CreationException("Disposer failed: " + disposer.method, cause)));
+                }
                 return value;
             } catch (InvocationTargetException ex) {
                 if (ex.getCause() instanceof RuntimeException runtime) throw runtime;

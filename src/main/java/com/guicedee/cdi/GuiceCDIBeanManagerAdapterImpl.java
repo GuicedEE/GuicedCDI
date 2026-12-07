@@ -2,6 +2,7 @@ package com.guicedee.cdi;
 
 import com.google.inject.Singleton;
 import com.guicedee.client.IGuiceContext;
+import jakarta.enterprise.inject.spi.ObserverMethod;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
@@ -24,6 +25,11 @@ public class GuiceCDIBeanManagerAdapterImpl extends GuiceCDIBeanManagerAdapter {
     @com.google.inject.Inject
     public GuiceCDIBeanManagerAdapterImpl(GuiceCDIBeanManager manager) {
         super(manager);
+    }
+
+    @Override
+    public <T> Set<ObserverMethod<? super T>> resolveObserverMethods(T event, Annotation... qualifiers) {
+        return super.resolveObserverMethods(event, qualifiers);
     }
 
     /**

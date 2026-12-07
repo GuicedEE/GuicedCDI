@@ -4,7 +4,6 @@ import com.google.common.reflect.TypeToken;
 import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.TypeLiteral;
-import jakarta.enterprise.event.ObserverException;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.event.ObservesAsync;
@@ -18,6 +17,7 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.*;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.function.Function;
 
 /** A CDI method with one caller-supplied parameter. Guice supplies the remaining parameters. */
 final class CdiCallbackMethod {
@@ -73,7 +73,8 @@ final class CdiCallbackMethod {
         return Set.copyOf(result);
     }
 
-    void invoke(Injector injector, Object payload, Object existingReceiver, boolean observer) {
+    void invoke(Injector injector, Object payload, Object existingReceiver,
+                Function<Throwable, ? extends RuntimeException> checkedFailure) {
         var lifecycle = injector.getInstance(CdiLifecycle.class);
         try (var call = lifecycle.invocation()) {
             Object receiver = existingReceiver;
@@ -84,19 +85,18 @@ final class CdiCallbackMethod {
                 int index = i;
                 values[i] = i == position ? payload : call.obtain(arguments[index], () -> argument(injector, index));
             }
-            invoke(receiver, values, observer);
+            invoke(receiver, values, checkedFailure);
         }
     }
 
-    private void invoke(Object receiver, Object[] values, boolean observer) {
+    private void invoke(Object receiver, Object[] values, Function<Throwable, ? extends RuntimeException> checkedFailure) {
         try {
             method.invoke(receiver, values);
         } catch (InvocationTargetException failure) {
             var cause = failure.getCause();
             if (cause instanceof RuntimeException runtime) throw runtime;
             if (cause instanceof Error error) throw error;
-            if (observer) throw new ObserverException(cause);
-            throw new jakarta.enterprise.inject.CreationException("Disposer failed: " + method, cause);
+            throw checkedFailure.apply(cause);
         } catch (IllegalAccessException failure) {
             throw new IllegalStateException("Cannot invoke " + method, failure);
         }

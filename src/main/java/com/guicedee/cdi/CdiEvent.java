@@ -12,8 +12,8 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executor;
 
 /** An immutable event selection for the BeanContainer of a single deployment. */
 final class CdiEvent<T> implements Event<T> {
@@ -37,7 +37,7 @@ final class CdiEvent<T> implements Event<T> {
     @Override public void fire(T event) {
         Objects.requireNonNull(event);
         Type runtime = eventType(type, event.getClass());
-        for (var observer : manager.observers().resolve(runtime, eventQualifiers(qualifiers))) observer.notify(event);
+        manager.observers().notifySync(event, runtime, eventQualifiers(qualifiers));
     }
 
     static Type eventType(Type selection, Class<?> eventClass) {
@@ -61,6 +61,17 @@ final class CdiEvent<T> implements Event<T> {
     @Override public <U extends T> Event<U> select(Class<U> subtype, Annotation... qualifiers) { return selection(subtype, qualifiers); }
     @Override public <U extends T> Event<U> select(TypeLiteral<U> subtype, Annotation... qualifiers) { return selection(subtype.getType(), qualifiers); }
 
-    @Override public <U extends T> CompletionStage<U> fireAsync(U event) { return CompletableFuture.completedFuture(event); }
-    @Override public <U extends T> CompletionStage<U> fireAsync(U event, NotificationOptions options) { return fireAsync(event); }
+    @Override public <U extends T> CompletionStage<U> fireAsync(U event) {
+        return notifyAsync(event, null);
+    }
+
+    @Override public <U extends T> CompletionStage<U> fireAsync(U event, NotificationOptions options) {
+        return notifyAsync(event, Objects.requireNonNull(options).getExecutor());
+    }
+
+    private <U extends T> CompletionStage<U> notifyAsync(U event, Executor executor) {
+        Objects.requireNonNull(event);
+        Type runtime = eventType(type, event.getClass());
+        return manager.observers().notifyAsync(event, runtime, eventQualifiers(qualifiers), executor);
+    }
 }
