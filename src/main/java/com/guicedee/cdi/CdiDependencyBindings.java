@@ -5,6 +5,8 @@ import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.TypeLiteral;
 import com.google.inject.gee.InjectionPoint;
+import com.google.inject.gee.InjectionPointBindingOverrides;
+import com.google.inject.spi.Dependency;
 import com.google.inject.internal.MoreTypes;
 import com.guicedee.cdi.implementations.BindingAnnotationsProvision;
 import com.guicedee.client.utils.Discovery;
@@ -29,11 +31,21 @@ import java.util.List;
 import java.util.Set;
 
 /** Supplies typesafe links for CDI injection sites that do not have an exact Guice binding. */
-final class CdiDependencyBindings {
-    private record Unresolved(Key<?> key, String detail) {}
+final class CdiDependencyBindings implements InjectionPointBindingOverrides {
+    private record Unresolved(Key<?> key, String detail, boolean enhanced) {}
     private final List<Unresolved> unresolved;
 
-    private CdiDependencyBindings(List<Unresolved> unresolved) { this.unresolved = List.copyOf(unresolved); }
+    private final Set<Key<?>> replacements;
+
+    private CdiDependencyBindings(List<Unresolved> unresolved, Set<Key<?>> replacements) {
+        this.unresolved = List.copyOf(unresolved);
+        this.replacements = Set.copyOf(replacements);
+    }
+
+    @Override public Key<?> key(Dependency<?> dependency) {
+        var site = new BindingAnnotationsProvision().fallbackKeyAtInjectionPoint(dependency);
+        return site != null && replacements.contains(site) ? site : null;
+    }
 
     static void configure(Binder binder, Set<Bean<?>> producers) {
         var discovered = ManagedBean.discoverClasses();
@@ -46,6 +58,7 @@ final class CdiDependencyBindings {
         owners.addAll(Discovery.classesWithMethodAnnotation(Inject.class));
 
         var unresolved = new ArrayList<Unresolved>();
+        var replacements = new LinkedHashSet<Key<?>>();
         for (var owner : owners) {
             if (!Discovery.isConcrete(owner) || owner.isAnnotationPresent(Vetoed.class)
                     || owner.getPackage().isAnnotationPresent(Vetoed.class)) continue;
@@ -71,11 +84,13 @@ final class CdiDependencyBindings {
                     int index = dependency.getParameterIndex();
                     var site = member instanceof Field field ? field : ((Executable) member).getParameters()[index];
                     var type = member instanceof Field field ? literal.getFieldType(field) : literal.getParameterTypes(point.getMember()).get(index);
-                    bind(binder, catalog, literal, type, site, dependency.getKey(), managed, unresolved);
+                    bind(binder, catalog, literal, type, site, dependency.getKey(), managed, unresolved, replacements);
                 }
             }
         }
-        binder.bind(CdiDependencyBindings.class).toInstance(new CdiDependencyBindings(unresolved));
+        var bindings = new CdiDependencyBindings(unresolved, replacements);
+        binder.bind(CdiDependencyBindings.class).toInstance(bindings);
+        if (!replacements.isEmpty()) binder.bind(InjectionPointBindingOverrides.class).toInstance(bindings);
     }
 
     private static boolean enabled(Class<?> owner) {
@@ -99,7 +114,8 @@ final class CdiDependencyBindings {
     }
 
     private static void bind(Binder binder, List<Bean<?>> catalog, TypeLiteral<?> owner, TypeLiteral<?> type,
-                             AnnotatedElement point, Key<?> exact, boolean managed, List<Unresolved> unresolved) {
+                             AnnotatedElement point, Key<?> exact, boolean managed, List<Unresolved> unresolved,
+                             Set<Key<?>> replacements) {
         var raw = type.getRawType();
         var qualifiers = CdiCallbackMethod.requiredQualifiers(point);
         if (raw == jakarta.enterprise.inject.spi.InjectionPoint.class && qualifiers.equals(Set.of(Default.Literal.INSTANCE))) {
@@ -107,6 +123,8 @@ final class CdiDependencyBindings {
                 throw new DefinitionException("Only dependent beans can inject InjectionPoint metadata: " + point);
             return;
         }
+        if (raw == Instance.class && BceDeployment.changed(point) && MoreTypes.isFullySpecified(type.getType()))
+            replacements.add(BindingAnnotationsProvision.dependencyKey(owner, type, point));
         if (raw == Instance.class || raw == Event.class || raw == jakarta.inject.Provider.class
                 || raw == jakarta.enterprise.inject.spi.BeanManager.class || raw == jakarta.enterprise.inject.spi.BeanContainer.class
                 || raw == jakarta.enterprise.inject.spi.EventMetadata.class) return;
@@ -117,8 +135,9 @@ final class CdiDependencyBindings {
         var alias = BindingAnnotationsProvision.dependencyKey(owner, type, point);
         if (eligible.size() == 1) {
             var bean = eligible.iterator().next();
-            Key<?> target = bean instanceof ProducerBean<?> producer ? producer.key : Key.get(bean.getBeanClass());
-            if (!exact.equals(target)) bindLink(binder, alias, target);
+            Key<?> target = (Key<?>) CdiNormalContext.key(bean);
+            if (BceDeployment.changed(point)) replacements.add(alias);
+            if (!exact.equals(target) || replacements.contains(alias)) bindLink(binder, alias, target);
         } else if (managed) {
             // Guiced modules can supply dependencies outside the CDI bean catalogue.
             boolean guiceJit = qualifiers.equals(Set.of(Default.Literal.INSTANCE)) && !Modifier.isAbstract(raw.getModifiers())
@@ -127,7 +146,7 @@ final class CdiDependencyBindings {
                     && MoreTypes.isFullySpecified(type.getType()) && !raw.isPrimitive() && !raw.isArray();
             if (!eligible.isEmpty() || !guiceJit) {
                 unresolved.add(new Unresolved(exact, (eligible.isEmpty() ? "Unsatisfied" : "Ambiguous")
-                        + " CDI dependency " + type + " " + qualifiers + " at " + point));
+                        + " CDI dependency " + type + " " + qualifiers + " at " + point, BceDeployment.changed(point)));
             }
         }
     }
@@ -141,7 +160,7 @@ final class CdiDependencyBindings {
         var problems = new ArrayList<String>();
         for (var problem : unresolved) {
             boolean supplied = false;
-            for (var owner = injector; owner != null; owner = owner.getParent()) {
+            for (var owner = injector; !problem.enhanced() && owner != null; owner = owner.getParent()) {
                 if (owner.getBindings().containsKey(problem.key())) {
                     supplied = true;
                     break;

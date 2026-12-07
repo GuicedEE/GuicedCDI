@@ -114,7 +114,7 @@ final class CdiInstance<T> implements Instance<T> {
             if (destroyed) throw new IllegalStateException("Contextual reference has been destroyed");
             if (context == null) {
                 var creation = manager.createCreationalContext(bean);
-                var selected = site == null ? null : new CdiInjectionPoint(site.getBean(), site.owner(), site.site(), type, qualifiers);
+                var selected = site == null ? null : new CdiInjectionPoint(site.getBean(), site.owner(), site.site(), type, qualifiers, site.extensions());
                 value = (T) manager.getReference(bean, type, creation, selected);
                 if (lifecycle != null && bean.getScope() == Dependent.class) {
                     try {

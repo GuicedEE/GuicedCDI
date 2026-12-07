@@ -67,13 +67,16 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
             Set.of(InjectionPoint.class, Object.class), Set.of(Default.Literal.INSTANCE, Any.Literal.INSTANCE),
             (type, bindings) -> currentInjectionPoint(), (bean, unused) -> {});
 
+    <T> T withExtensions(java.util.function.Supplier<T> action) { return beanManager.withExtensions(action); }
+
     private InjectionPoint currentInjectionPoint() {
+        if (BceSynthesis.syntheticLookup()) return BceSynthesis.injectionPoint();
         var lifecycle = beanManager.lifecycle();
         return lifecycle == null ? null : lifecycle.injectionPoint(this, false);
     }
 
     private synchronized Set<Bean<?>> managedBeans() {
-        if (managedBeans == null) managedBeans = ManagedBean.discover(beanManager);
+        if (managedBeans == null) managedBeans = beanManager.withExtensions(() -> ManagedBean.discover(beanManager));
         return managedBeans;
     }
 
@@ -218,7 +221,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
             matches.add(eventMetadataBean);
         if (isMatchingBean(injectionPointBean.getTypes(), injectionPointBean.getQualifiers(), beanType, required))
             matches.add(injectionPointBean);
-        for (var catalog : List.of(managedBeans(), beanManager.producerBeans()))
+        for (var catalog : List.of(managedBeans(), beanManager.producerBeans(), beanManager.syntheticBeans()))
             for (Bean<?> bean : catalog)
                 if (isMatchingBean(bean.getTypes(), bean.getQualifiers(), beanType, required)) matches.add(bean);
         // A Guiced module may supply a qualified provider for the selected type (e.g. Config mappings).
@@ -250,6 +253,15 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
         return matches;
     }
 
+    Set<Bean<?>> builtinBeans() {
+        return Set.of(containerBean, instanceBean, eventMetadataBean, injectionPointBean,
+                eventBean(Set.of(Default.Literal.INSTANCE)));
+    }
+
+    static Set<Bean<?>> builtinMetadata() {
+        return new GuiceCDIBeanManagerAdapterImpl(new GuiceCDIBeanManager()).builtinBeans();
+    }
+
     private Bean<?> eventBean(Set<Annotation> selection) {
         return new ProvidedBean<>(eventBeanIdentity, Event.class, Dependent.class,
                 Set.of(com.google.inject.util.Types.newParameterizedType(Event.class, Event.class.getTypeParameters()[0])),
@@ -277,7 +289,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
                 if (annotation == null || !isQualifier(annotation.annotationType()))
                     throw new IllegalArgumentException("Invalid qualifier: " + annotation);
 
-        return matchesBean(types, qualifiers, required, bindings);
+        return beanManager.withExtensions(() -> matchesBean(types, qualifiers, required, bindings));
     }
 
     static boolean matchesBean(Set<Type> types, Set<Annotation> qualifiers, Type required, Set<Annotation> bindings) {
@@ -354,7 +366,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
     public Set<Bean<?>> getBeans(String name) {
         Objects.requireNonNull(name, "name");
         Set<Bean<?>> matches = new LinkedHashSet<>();
-        for (var catalog : List.of(managedBeans(), beanManager.producerBeans()))
+        for (var catalog : List.of(managedBeans(), beanManager.producerBeans(), beanManager.syntheticBeans()))
             for (Bean<?> bean : catalog)
                 if (name.equals(bean.getName())) matches.add(bean);
         return matches;
@@ -384,7 +396,9 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
         return eligible;
     }
 
-    private static int priority(Bean<?> bean) {
+    static int priority(Bean<?> bean) {
+        if (bean instanceof BceSynthesis.SyntheticBean<?> synthetic)
+            return synthetic.priority() == null ? Integer.MIN_VALUE : synthetic.priority();
         if (bean instanceof ProducerBean<?> producer) return producer.priority();
         var priority = bean instanceof ManagedBean<?> managed ? managed.priority()
                 : bean.getBeanClass().getAnnotation(Priority.class);
@@ -519,7 +533,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
     public boolean isQualifier(Class<? extends Annotation> annotationType) {
         var retention = annotationType.getAnnotation(Retention.class);
         return retention != null && retention.value() == RetentionPolicy.RUNTIME
-                && annotationType.isAnnotationPresent(Qualifier.class);
+                && beanManager.withExtensions(() -> BceDeployment.has(annotationType, Qualifier.class));
     }
 
     /**
@@ -533,7 +547,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
     public boolean areQualifiersEquivalent(Annotation qualifier1, Annotation qualifier2) {
         if (qualifier1.annotationType() != qualifier2.annotationType()) return false;
         for (Method member : qualifier1.annotationType().getDeclaredMethods()) {
-            if (!member.isAnnotationPresent(Nonbinding.class)
+            if (!beanManager.withExtensions(() -> BceDeployment.has(member, Nonbinding.class))
                     && !Objects.deepEquals(memberValue(member, qualifier1), memberValue(member, qualifier2))) return false;
         }
         return true;
@@ -549,7 +563,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
     public int getQualifierHashCode(Annotation qualifier) {
         int hash = 0;
         for (Method member : qualifier.annotationType().getDeclaredMethods()) {
-            if (member.isAnnotationPresent(Nonbinding.class)) continue;
+            if (beanManager.withExtensions(() -> BceDeployment.has(member, Nonbinding.class))) continue;
             Object value = memberValue(member, qualifier);
             int valueHash = value.hashCode();
             if (value.getClass().isArray()) {
@@ -579,7 +593,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
      */
     @Override
     public boolean isStereotype(Class<? extends Annotation> annotationType) {
-        return annotationType.isAnnotationPresent(Stereotype.class);
+        return withExtensions(() -> BceDeployment.has(annotationType, Stereotype.class));
     }
 
     /**
@@ -590,7 +604,8 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
      */
     @Override
     public Set<Annotation> getStereotypeDefinition(Class<? extends Annotation> stereotype) {
-        return Collections.emptySet();
+        if (!isStereotype(stereotype)) throw new IllegalArgumentException("Not a stereotype: " + stereotype);
+        return withExtensions(() -> Set.copyOf(BceDeployment.annotations(stereotype)));
     }
 
     /**
@@ -601,7 +616,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
      */
     @Override
     public boolean isInterceptorBinding(Class<? extends Annotation> annotationType) {
-        return annotationType.isAnnotationPresent(jakarta.interceptor.InterceptorBinding.class);
+        return withExtensions(() -> BceDeployment.has(annotationType, jakarta.interceptor.InterceptorBinding.class));
     }
 
     /**
@@ -612,7 +627,8 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
      */
     @Override
     public Set<Annotation> getInterceptorBindingDefinition(Class<? extends Annotation> bindingType) {
-        return Collections.emptySet();
+        if (!isInterceptorBinding(bindingType)) throw new IllegalArgumentException("Not an interceptor binding: " + bindingType);
+        return withExtensions(() -> Set.copyOf(BceDeployment.annotations(bindingType)));
     }
 
     /**

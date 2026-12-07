@@ -254,7 +254,7 @@ final class ProducerMethods {
         var types = ManagedBean.typeClosure(producer.type(), producer.site().getAnnotation(Typed.class));
         var priority = producer.priority();
         return new ProducerBean<>(member, key, scope, types, Set.copyOf(qualifiers), Set.copyOf(stereotypes), name, producer.alternative(),
-                priority == null ? Integer.MIN_VALUE : priority.value(), injector);
+                priority == null ? Integer.MIN_VALUE : priority.value(), injector, matches.isEmpty() ? null : matches.getFirst());
     }
     static Object receiver(Injector injector, Class<?> owner) {
         Object reference = injector.getInstance(owner);

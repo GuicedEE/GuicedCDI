@@ -19,7 +19,7 @@ import java.lang.reflect.Type;
 import java.util.Set;
 
 record CdiInjectionPoint(Bean<?> getBean, TypeLiteral<?> owner, AnnotatedElement site, Type getType,
-                         Set<Annotation> getQualifiers) implements InjectionPoint {
+                         Set<Annotation> getQualifiers, BceDeployment extensions) implements InjectionPoint {
     CdiInjectionPoint {
         getType = reflectionType(getType);
     }
@@ -32,12 +32,13 @@ record CdiInjectionPoint(Bean<?> getBean, TypeLiteral<?> owner, AnnotatedElement
     }
 
     CdiInjectionPoint(Bean<?> bean, TypeLiteral<?> owner, AnnotatedElement site, Type type) {
-        this(bean, owner, site, type, requiredQualifiers(site));
+        this(bean, owner, site, type, requiredQualifiers(site), BceDeployment.current());
     }
 
     static CdiInjectionPoint from(GuiceCDIBeanManagerAdapter manager, Dependency<?> dependency) {
         if (dependency == null || dependency.getInjectionPoint() == null) return null;
-        return from(dependency, manager.managedBean(dependency.getInjectionPoint().getOwnerType().getRawType()));
+        return manager.withExtensions(() ->
+                from(dependency, manager.managedBean(dependency.getInjectionPoint().getOwnerType().getRawType())));
     }
 
     static CdiInjectionPoint from(Dependency<?> dependency, Bean<?> bean) {
@@ -68,7 +69,8 @@ record CdiInjectionPoint(Bean<?> getBean, TypeLiteral<?> owner, AnnotatedElement
             int index = java.util.List.of(executable.getParameters()).indexOf(parameter);
             declared = owner.getParameterTypes(executable).get(index).getType();
         }
-        return CdiAnnotated.injectionSite(owner, site, reflectionType(declared));
+        Type type = reflectionType(declared);
+        return BceDeployment.using(extensions, () -> CdiAnnotated.injectionSite(owner, site, type));
     }
     @Override public boolean isDelegate() { return false; }
     @Override public boolean isTransient() {

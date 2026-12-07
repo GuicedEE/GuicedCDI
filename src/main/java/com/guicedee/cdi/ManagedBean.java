@@ -29,6 +29,7 @@ class ManagedBean<T> implements Bean<T> {
     private final String name;
     private final boolean alternative;
     private final Priority priority;
+    private final BceDeployment extensions;
     private volatile Set<InjectionPoint> injectionPoints;
 
     static Set<Class<?>> discoverClasses() {
@@ -48,9 +49,13 @@ class ManagedBean<T> implements Bean<T> {
                             || a.isAnnotationPresent(Stereotype.class))) candidates.add(registered);
         }
         for (var marker : markers) candidates.addAll(Discovery.annotatedClasses(marker));
+        for (var type : BceDeployment.additionalClasses())
+            if (BceDeployment.explicitlyScanned(type) || hasBeanDefiningAnnotation(type)) candidates.add(type);
+        candidates.removeIf(type -> BceDeployment.changed(type) && !BceDeployment.explicitlyScanned(type)
+                && !hasBeanDefiningAnnotation(type));
         Set<Class<?>> classes = new LinkedHashSet<>();
         for (Class<?> candidate : candidates) {
-            if (!Discovery.isConcrete(candidate) || candidate.isEnum() || candidate.isAnonymousClass()
+            if (!BceDeployment.discovered(candidate) || !Discovery.isConcrete(candidate) || candidate.isEnum() || candidate.isAnonymousClass()
                     || candidate.isLocalClass() || candidate.isMemberClass() && !Modifier.isStatic(candidate.getModifiers())
                     || candidate.isAnnotationPresent(Vetoed.class) || candidate.getPackage().isAnnotationPresent(Vetoed.class)
                     || candidate.isAnnotationPresent(jakarta.interceptor.Interceptor.class)
@@ -60,6 +65,12 @@ class ManagedBean<T> implements Bean<T> {
             classes.add(candidate);
         }
         return classes;
+    }
+
+    private static boolean hasBeanDefiningAnnotation(Class<?> type) {
+        return BceDeployment.annotations(type).stream().map(Annotation::annotationType)
+                .anyMatch(annotation -> annotation == Dependent.class || BceDeployment.has(annotation, NormalScope.class)
+                        || BceDeployment.has(annotation, Stereotype.class));
     }
 
     static Set<Bean<?>> discover(GuiceCDIBeanManager manager) {
@@ -78,10 +89,10 @@ class ManagedBean<T> implements Bean<T> {
     }
 
     private static void collectStereotypes(AnnotatedElement element, Set<Class<? extends Annotation>> stereotypes) {
-        for (var annotation : element.getAnnotations()) {
+        for (var annotation : BceDeployment.annotations(element)) {
             var marker = annotation.annotationType();
-            if (marker.isAnnotationPresent(Stereotype.class) && stereotypes.add(marker)) {
-                var named = marker.getAnnotation(Named.class);
+            if (BceDeployment.has(marker, Stereotype.class) && stereotypes.add(marker)) {
+                var named = BceDeployment.annotation(marker, Named.class);
                 if (named != null && !named.value().isEmpty())
                     throw new jakarta.enterprise.inject.spi.DefinitionException("A stereotype cannot specify a bean name: " + marker);
                 collectStereotypes(marker, stereotypes);
@@ -90,11 +101,11 @@ class ManagedBean<T> implements Bean<T> {
     }
 
     static Priority priority(AnnotatedElement element, Set<Class<? extends Annotation>> stereotypes) {
-        var explicit = element.getAnnotation(Priority.class);
+        var explicit = BceDeployment.annotation(element, Priority.class);
         if (explicit != null) return explicit;
         Priority effective = null;
         for (var stereotype : stereotypes) {
-            var priority = stereotype.getAnnotation(Priority.class);
+            var priority = BceDeployment.annotation(stereotype, Priority.class);
             if (priority == null) continue;
             if (effective != null && effective.value() != priority.value())
                 throw new jakarta.enterprise.inject.spi.DefinitionException("Conflicting stereotype priorities on " + element);
@@ -110,18 +121,18 @@ class ManagedBean<T> implements Bean<T> {
     Priority priority() { return priority; }
 
     static boolean isAlternative(AnnotatedElement type, Set<Class<? extends Annotation>> stereotypes) {
-        return type.isAnnotationPresent(Alternative.class)
-                || stereotypes.stream().anyMatch(s -> s.isAnnotationPresent(Alternative.class));
+        return BceDeployment.has(type, Alternative.class)
+                || stereotypes.stream().anyMatch(s -> BceDeployment.has(s, Alternative.class));
     }
 
     static Class<? extends Annotation> scope(AnnotatedElement type, Set<Class<? extends Annotation>> stereotypes) {
         Class<? extends Annotation> scope = null;
-        for (var annotation : type.getAnnotations()) {
+        for (var annotation : BceDeployment.annotations(type)) {
             if (isScope(annotation.annotationType())) scope = annotation.annotationType();
         }
         if (scope == null) {
             for (var stereotype : stereotypes)
-                for (var annotation : stereotype.getAnnotations())
+                for (var annotation : BceDeployment.annotations(stereotype))
                     if (isScope(annotation.annotationType())) scope = annotation.annotationType();
         }
         return scope == null ? Dependent.class : scope;
@@ -130,15 +141,16 @@ class ManagedBean<T> implements Bean<T> {
     ManagedBean(Class<T> type, GuiceCDIBeanManager manager) {
         this.type = type;
         this.manager = manager;
+        extensions = BceDeployment.current();
         var bindings = new LinkedHashSet<>(CdiCallbackMethod.qualifiers(type));
         var declaredStereotypes = stereotypes(type);
         scope = scope(type, declaredStereotypes);
         stereotypes = Set.copyOf(declaredStereotypes);
         alternative = isAlternative(type, stereotypes);
         priority = priority(type, stereotypes);
-        Named named = type.getAnnotation(Named.class);
+        Named named = BceDeployment.annotation(type, Named.class);
         String simple = type.getSimpleName();
-        boolean defaultName = named == null ? stereotypes.stream().anyMatch(s -> s.isAnnotationPresent(Named.class))
+        boolean defaultName = named == null ? stereotypes.stream().anyMatch(s -> BceDeployment.has(s, Named.class))
                 : named.value().isEmpty();
         name = defaultName ? Character.toLowerCase(simple.charAt(0)) + simple.substring(1)
                 : named == null ? null : named.value();
@@ -152,7 +164,7 @@ class ManagedBean<T> implements Bean<T> {
 
         Type root = type.getTypeParameters().length == 0 ? type
                 : Types.newParameterizedTypeWithOwner(type.getDeclaringClass(), type, type.getTypeParameters());
-        types = typeClosure(root, type.getAnnotation(Typed.class));
+        types = typeClosure(root, BceDeployment.annotation(type, Typed.class));
     }
 
     static Set<Type> typeClosure(Type root, Typed typed) {
@@ -175,7 +187,8 @@ class ManagedBean<T> implements Bean<T> {
     }
 
     private static boolean isScope(Class<? extends Annotation> marker) {
-        return marker.isAnnotationPresent(Scope.class) || marker.isAnnotationPresent(NormalScope.class);
+        return BceDeployment.has(marker, Scope.class) || BceDeployment.has(marker, NormalScope.class)
+                || BceDeployment.registeredContext(marker) != null;
     }
 
     @Override public Class<T> getBeanClass() { return type; }
@@ -211,11 +224,13 @@ class ManagedBean<T> implements Bean<T> {
             var literal = TypeLiteral.get(type);
             var members = new LinkedHashSet<>(com.google.inject.gee.InjectionPoint.forInstanceMethodsAndFields(literal));
             members.add(com.google.inject.gee.InjectionPoint.forConstructorOf(literal));
-            var discovered = new LinkedHashSet<InjectionPoint>();
-            for (var member : members)
-                for (var dependency : member.getDependencies())
-                    discovered.add(CdiInjectionPoint.from(dependency, this));
-            injectionPoints = points = Set.copyOf(discovered);
+            injectionPoints = points = BceDeployment.using(extensions, () -> {
+                var discovered = new LinkedHashSet<InjectionPoint>();
+                for (var member : members)
+                    for (var dependency : member.getDependencies())
+                        discovered.add(CdiInjectionPoint.from(dependency, this));
+                return Set.copyOf(discovered);
+            });
         }
         return points;
     }

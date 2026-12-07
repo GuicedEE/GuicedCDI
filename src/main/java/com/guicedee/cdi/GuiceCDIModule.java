@@ -57,11 +57,35 @@ public class GuiceCDIModule extends AbstractModule implements IGuiceModule<Guice
                 () -> lifecycle.get().injectionPoint(manager.get(), true);
         bind(jakarta.enterprise.inject.spi.InjectionPoint.class).toProvider(metadata);
         bind(jakarta.enterprise.inject.spi.InjectionPoint.class).annotatedWith(Default.class).toProvider(metadata);
-        new BuiltinBindings(binder()).configure();
-        var producers = ProducerMethods.configure(binder());
-        CdiDependencyBindings.configure(binder(), producers);
-        CdiObservers.configure(binder());
-        CdiInterceptors.configure(binder());
+        var extensions = new BceDeployment();
+        bind(BceDeployment.class).toInstance(extensions);
+        extensions.using(() -> {
+            extensions.discoverAndEnhance();
+            new BuiltinBindings(binder()).configure();
+            var interceptors = CdiInterceptors.configure(binder(), extensions);
+            var producers = ProducerMethods.configure(binder());
+            var injector = getProvider(com.google.inject.Injector.class);
+            var observers = CdiObservers.discover(injector);
+            if (extensions.active()) {
+                var beans = new java.util.LinkedHashSet<>(ManagedBean.discover(null));
+                beans.addAll(producers);
+                beans.addAll(GuiceCDIBeanManagerAdapter.builtinMetadata());
+                extensions.registerComponents(beans, observers, interceptors);
+                extensions.synthesize();
+                var syntheticBeans = extensions.synthesis.bindBeans(binder());
+                var syntheticObservers = extensions.synthesis.bindObservers(injector);
+                bind(BceSynthesis.class).toInstance(extensions.synthesis);
+                extensions.registerComponents(syntheticBeans, syntheticObservers, java.util.List.of());
+                bindEnhancedScopes(beans);
+                producers = new java.util.LinkedHashSet<>(producers);
+                producers.addAll(syntheticBeans);
+                observers.addAll(syntheticObservers);
+            }
+            CdiDependencyBindings.configure(binder(), producers);
+            CdiObservers.configure(binder(), injector, observers, extensions);
+            extensions.validate();
+            return null;
+        });
 
         bind(JakartaCDIProvider.class).in(Singleton.class);
         // Set the Jakarta CDI provider to use our Guice implementation
@@ -69,6 +93,19 @@ public class GuiceCDIModule extends AbstractModule implements IGuiceModule<Guice
             CDI.setCDIProvider(new JakartaCDIProvider());
         } catch (IllegalStateException e) {
             // Provider already set, ignore
+        }
+    }
+
+    private void bindEnhancedScopes(java.util.Set<jakarta.enterprise.inject.spi.Bean<?>> beans) {
+        for (var bean : beans) {
+            if (!(bean instanceof ManagedBean<?>)) continue;
+            var scope = bean.getScope();
+            if (scope == jakarta.enterprise.context.Dependent.class) continue;
+            var type = bean.getBeanClass();
+            if (!type.isAnnotationPresent(scope)
+                    && (scope == jakarta.enterprise.context.ApplicationScoped.class
+                    || scope == jakarta.enterprise.context.RequestScoped.class || scope == jakarta.inject.Singleton.class))
+                bind(type).in(scope);
         }
     }
 

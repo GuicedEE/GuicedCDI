@@ -74,7 +74,7 @@ public final class CdiAroundInvoke {
         var type = required.annotationType();
         if (actual == null || type != actual.annotationType()) return false;
         for (Method member : type.getDeclaredMethods()) {
-            if (member.isAnnotationPresent(Nonbinding.class)) continue;
+            if (BceDeployment.has(member, Nonbinding.class)) continue;
             try {
                 if (!member.canAccess(required)) member.setAccessible(true);
                 if (!Objects.deepEquals(member.invoke(required), member.invoke(actual))) return false;

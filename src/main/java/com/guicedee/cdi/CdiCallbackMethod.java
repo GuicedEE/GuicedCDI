@@ -46,8 +46,8 @@ final class CdiCallbackMethod {
         int marked = 0;
         for (int i = 0; i < parameters.length; i++) {
             for (var kind : java.util.List.of(Observes.class, ObservesAsync.class, Disposes.class))
-                if (parameters[i].isAnnotationPresent(kind)) marked++;
-            if (parameters[i].isAnnotationPresent(marker)) position = i;
+                if (BceDeployment.has(parameters[i], kind)) marked++;
+            if (BceDeployment.has(parameters[i], marker)) position = i;
         }
         if (position < 0) return null;
         if (marked != 1 || method.isAnnotationPresent(Produces.class) || method.isAnnotationPresent(Inject.class))
@@ -96,14 +96,28 @@ final class CdiCallbackMethod {
     }
 
     static Set<Annotation> qualifiers(AnnotatedElement site) {
-        return BindingAnnotationsProvision.qualifiers(site);
+        if (!BceDeployment.inUse()) return BindingAnnotationsProvision.qualifiers(site);
+        var qualifiers = new LinkedHashSet<Annotation>();
+        for (var annotation : BceDeployment.annotations(site)) {
+            var type = annotation.annotationType();
+            if (BceDeployment.has(type, jakarta.inject.Qualifier.class)) qualifiers.add(annotation);
+            for (var member : type.getDeclaredMethods()) {
+                var component = member.getReturnType().getComponentType();
+                if (!member.getName().equals("value") || component == null
+                        || !BceDeployment.has(component, jakarta.inject.Qualifier.class)) continue;
+                var repeatable = component.getAnnotation(java.lang.annotation.Repeatable.class);
+                if (repeatable != null && repeatable.value() == type)
+                    java.util.Collections.addAll(qualifiers, (Annotation[]) BceAnnotations.value(member, annotation));
+            }
+        }
+        return Set.copyOf(qualifiers);
     }
 
     static Set<Annotation> requiredQualifiers(AnnotatedElement site) {
         var qualifiers = qualifiers(site);
         if (qualifiers.isEmpty()) return Set.of(Default.Literal.INSTANCE);
         if (site instanceof Field field) {
-            var annotation = field.getAnnotation(Named.class);
+            var annotation = BceDeployment.annotation(field, Named.class);
             if (annotation != null && annotation.value().isEmpty()) {
                 var named = new LinkedHashSet<>(qualifiers);
                 named.remove(annotation);

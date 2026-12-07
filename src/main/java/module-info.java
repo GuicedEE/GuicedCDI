@@ -13,6 +13,7 @@ module com.guicedee.cdi {
     requires io.smallrye.mutiny;
     requires jakarta.cdi;
     requires jakarta.el;
+    requires java.xml;
 
     provides com.guicedee.client.services.lifecycle.IOnCallScopeExit with com.guicedee.cdi.CdiRequestContext.OnExit;
     provides com.guicedee.client.services.lifecycle.IGuicePostStartup with com.guicedee.cdi.CdiPostStartup;
@@ -38,4 +39,6 @@ module com.guicedee.cdi {
             ScopeAnnotationProvision;
 
     uses ICDIProvider;
+    uses jakarta.enterprise.inject.build.compatible.spi.BuildCompatibleExtension;
+    provides jakarta.enterprise.inject.build.compatible.spi.BuildServices with com.guicedee.cdi.BceAnnotations;
 }

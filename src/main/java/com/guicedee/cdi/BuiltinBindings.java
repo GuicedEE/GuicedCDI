@@ -133,7 +133,8 @@ final class BuiltinBindings {
             var selection = Set.copyOf(qualifiers);
             if (bound.add(key)) binder.bind(key).toProvider(() -> {
                 var container = manager.get();
-                var site = new CdiInjectionPoint(container.managedBean(owner.getRawType()), owner, point, requested.getType());
+                var site = container.withExtensions(() ->
+                        new CdiInjectionPoint(container.managedBean(owner.getRawType()), owner, point, requested.getType()));
                 return new CdiEvent<>(container, argument, selection, site);
             });
             if (!open && qualifiers.size() <= 1) {
@@ -142,7 +143,7 @@ final class BuiltinBindings {
             }
         } else if (!open) {
             @SuppressWarnings("unchecked") // The selected key keeps the Instance<T> type.
-            var key = qualifiers.size() > 1
+            var key = qualifiers.size() > 1 || BceDeployment.changed(point)
                     ? (Key<Instance<?>>) BindingAnnotationsProvision.dependencyKey(owner, requested, point)
                     : key((TypeLiteral<Instance<?>>) requested, qualifiers);
             Set<Annotation> required = qualifiers.isEmpty() ? Set.of(Default.Literal.INSTANCE) : Set.copyOf(qualifiers);

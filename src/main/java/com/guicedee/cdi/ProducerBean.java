@@ -19,6 +19,7 @@ import java.util.Set;
 /** CDI metadata for one producer, with a Guice binding dedicated to its contextual instances. */
 final class ProducerBean<T> implements Bean<T> {
     private final Member member;
+    private final CdiCallbackMethod disposer;
     final Key<T> key;
     private final Class<? extends Annotation> scope;
     private final Set<Type> types;
@@ -31,8 +32,9 @@ final class ProducerBean<T> implements Bean<T> {
 
     ProducerBean(Member member, Key<T> key, Class<? extends Annotation> scope, Set<Type> types,
                  Set<Annotation> qualifiers, Set<Class<? extends Annotation>> stereotypes, String name,
-                 boolean alternative, int priority, Provider<Injector> injector) {
+                 boolean alternative, int priority, Provider<Injector> injector, CdiCallbackMethod disposer) {
         this.member = member;
+        this.disposer = disposer;
         this.key = key;
         this.scope = scope;
         this.types = types;
@@ -44,6 +46,8 @@ final class ProducerBean<T> implements Bean<T> {
         this.injector = injector;
     }
 
+    Member member() { return member; }
+    CdiCallbackMethod disposer() { return disposer; }
     int priority() { return priority; }
     @Override public Class<?> getBeanClass() { return member.getDeclaringClass(); }
     @Override public Class<? extends Annotation> getScope() { return scope; }
