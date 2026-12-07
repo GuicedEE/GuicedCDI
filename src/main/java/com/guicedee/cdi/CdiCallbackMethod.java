@@ -4,6 +4,8 @@ import com.google.common.reflect.TypeToken;
 import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.TypeLiteral;
+import com.guicedee.cdi.implementations.BindingAnnotationsProvision;
+import jakarta.enterprise.event.Event;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.event.ObservesAsync;
@@ -44,7 +46,11 @@ final class CdiCallbackMethod {
     }
 
     static boolean matches(Type type, Set<Annotation> qualifiers, Type requiredType, Set<Annotation> required) {
-        return TypeToken.of(requiredType).wrap().isSupertypeOf(TypeToken.of(type).wrap()) && required.stream().allMatch(q ->
+        return TypeToken.of(requiredType).wrap().isSupertypeOf(TypeToken.of(type).wrap()) && matchesQualifiers(qualifiers, required);
+    }
+
+    static boolean matchesQualifiers(Set<Annotation> qualifiers, Set<Annotation> required) {
+        return required.stream().allMatch(q ->
                 q instanceof Any || qualifiers.stream().anyMatch(a -> CdiAroundInvoke.equivalent(q, a)));
     }
 
@@ -60,6 +66,10 @@ final class CdiCallbackMethod {
         arguments = new Key<?>[parameters.length];
         for (int i = 0; i < parameters.length; i++) {
             if (i == position) continue;
+            if (types.get(i).getRawType() == Event.class) {
+                arguments[i] = Key.get(types.get(i), BindingAnnotationsProvision.eventSite(owner, parameters[i]));
+                continue;
+            }
             var bindings = qualifiers(parameters[i]);
             if (bindings.size() > 1) continue; // Resolve compound qualifiers through CDI at invocation.
             arguments[i] = bindings.isEmpty() ? Key.get(types.get(i)) : Key.get(types.get(i), bindings.iterator().next());

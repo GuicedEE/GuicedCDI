@@ -22,6 +22,7 @@ import jakarta.enterprise.inject.Default;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.spi.BeanContainer;
 import jakarta.enterprise.inject.spi.BeanManager;
+import jakarta.enterprise.inject.spi.EventMetadata;
 import jakarta.inject.Inject;
 import jakarta.enterprise.util.Nonbinding;
 import jakarta.inject.Qualifier;
@@ -114,7 +115,18 @@ public class ManagedBeanLookupTest {
         }
     }
 
-    record AsyncNotice(AtomicReference<RequestTarget> receiver) {}
+    record AsyncNotice(AtomicReference<RequestTarget> receiver, AtomicReference<EventMetadata> metadata) {
+        AsyncNotice() { this(new AtomicReference<>(), new AtomicReference<>()); }
+    }
+
+    static class AsyncSource<T> {
+        @Inject Event<T> event;
+    }
+
+    @Dependent
+    public static class AsyncNoticeSource extends AsyncSource<AsyncNotice> {
+        @Inject transient Event<AsyncNotice> transientEvent;
+    }
 
     @RequestScoped
     public static class RequestTarget {
@@ -127,8 +139,9 @@ public class ManagedBeanLookupTest {
 
     @Dependent
     public static class AsyncNoticeObserver {
-        void notify(@ObservesAsync AsyncNotice notice, RequestTarget request) {
+        void notify(@ObservesAsync AsyncNotice notice, RequestTarget request, EventMetadata metadata) {
             notice.receiver().set(request.identity());
+            notice.metadata().set(metadata);
         }
     }
 
@@ -140,20 +153,33 @@ public class ManagedBeanLookupTest {
             var injector = Guice.createInjector(new GuiceCDIModule(), binder -> binder.bind(Vertx.class).toInstance(vertx));
             var scope = injector.getInstance(CallScoper.class);
             var request = injector.getInstance(RequestTarget.class);
+            var source = injector.getInstance(AsyncNoticeSource.class);
             var event = injector.getInstance(BeanContainer.class).getEvent().select(AsyncNotice.class);
             vertx.executeBlocking(() -> {
                 scope.enter();
                 try {
                     var caller = request.identity();
-                    var notice = new AsyncNotice(new AtomicReference<>());
+                    var notice = new AsyncNotice();
                     assertSame(notice, event.fireAsync(notice, NotificationOptions.ofExecutor(Runnable::run))
                             .toCompletableFuture().join());
+                    assertNull(notice.metadata().get().getInjectionPoint());
                     var observer = notice.receiver().get();
                     assertNotNull(observer);
                     assertNotSame(caller, observer);
                     assertTrue(observer.destroyed);
                     assertSame(caller, request.identity());
                     assertFalse(caller.destroyed);
+
+                    var inherited = source.event.select().fireAsync(new AsyncNotice(), NotificationOptions.ofExecutor(Runnable::run))
+                            .toCompletableFuture().join().metadata().get().getInjectionPoint();
+                    var transientSite = source.transientEvent.fireAsync(new AsyncNotice(), NotificationOptions.ofExecutor(Runnable::run))
+                            .toCompletableFuture().join().metadata().get().getInjectionPoint();
+                    assertEquals(AsyncNoticeSource.class, inherited.getBean().getBeanClass());
+                    assertEquals(AsyncSource.class, inherited.getMember().getDeclaringClass());
+                    assertEquals("event", inherited.getMember().getName());
+                    assertEquals(new jakarta.enterprise.util.TypeLiteral<Event<AsyncNotice>>() {}.getType(), inherited.getType());
+                    assertEquals("transientEvent", transientSite.getMember().getName());
+                    assertTrue(transientSite.isTransient());
                     return null;
                 } finally {
                     scope.exit();
@@ -239,7 +265,7 @@ public class ManagedBeanLookupTest {
 
     public static class Index implements IGuiceDiscovery<Index> {
         public List<Class<?>> classes() { return List.of(East.class, DefaultService.class, Client.class, LedgerClient.class,
-                NoticeSource.class, NoticeObserver.class, RequestTarget.class, AsyncNoticeObserver.class,
+                NoticeSource.class, NoticeObserver.class, RequestTarget.class, AsyncNoticeSource.class, AsyncNoticeObserver.class,
                 ConstructorInterceptionTest.Subject.class, ConstructorInterceptionTest.RewriteArgument.class,
                 ConstructorInterceptionTest.Batch.class, ConstructorInterceptionTest.Ingredients.class,
                 ConstructorInterceptionTest.CountCalls.class, ConstructorInterceptionTest.ManualInvocation.class,

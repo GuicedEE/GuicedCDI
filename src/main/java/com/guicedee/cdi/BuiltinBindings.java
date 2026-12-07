@@ -17,6 +17,7 @@ import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
 import jakarta.enterprise.inject.Vetoed;
 import jakarta.enterprise.inject.spi.DefinitionException;
+import jakarta.enterprise.inject.spi.EventMetadata;
 import jakarta.inject.Inject;
 import jakarta.inject.Qualifier;
 
@@ -45,8 +46,7 @@ final class BuiltinBindings {
                 if (!declaresBuiltinPoint(info)) continue;
                 var owner = ClassLoading.loadClass(info);
                 owners.add(owner);
-                if (owner.getTypeParameters().length != 0)
-                    for (var subtype : info.getAllSubclasses()) owners.add(ClassLoading.loadClass(subtype));
+                for (var subtype : info.getAllSubclasses()) owners.add(ClassLoading.loadClass(subtype));
             }
         }
         for (Class<?> owner : owners) {
@@ -57,7 +57,7 @@ final class BuiltinBindings {
             for (Class<?> declaring = owner; declaring != null && declaring != Object.class; declaring = declaring.getSuperclass()) {
                 for (Field field : declaring.getDeclaredFields()) {
                     if (isBuiltin(field.getType()) && injectable(field))
-                        bind(field, type.getFieldType(field));
+                        bind(type, field, type.getFieldType(field), false);
                 }
                 for (Method method : declaring.getDeclaredMethods()) {
                     if (injectable(method) || isCdiMethod(method))
@@ -74,12 +74,11 @@ final class BuiltinBindings {
     // Inspect metadata before loading a class. A deployment may include optional client-only classes.
     private static boolean declaresBuiltinPoint(ClassInfo info) {
         for (var field : info.getDeclaredFieldInfo())
-            if ((field.getTypeDescriptorString().equals(Instance.class.descriptorString())
-                    || field.getTypeDescriptorString().equals(Event.class.descriptorString())) &&
+            if (builtinDescriptor(field.getTypeDescriptorString()) &&
                     (field.hasAnnotation(Inject.class) || field.hasAnnotation(com.google.inject.Inject.class))) return true;
         for (var method : info.getDeclaredMethodAndConstructorInfo()) {
             var descriptor = method.getTypeDescriptorString();
-            if (descriptor.contains(Instance.class.descriptorString()) || descriptor.contains(Event.class.descriptorString())) {
+            if (builtinDescriptor(descriptor)) {
                 for (var parameter : method.getParameterInfo())
                     if (isBuiltinName(parameter.getTypeDescriptor().toString())) return true;
             }
@@ -87,12 +86,17 @@ final class BuiltinBindings {
         return false;
     }
 
+    private static boolean builtinDescriptor(String descriptor) {
+        return descriptor.contains(Instance.class.descriptorString()) || descriptor.contains(Event.class.descriptorString())
+                || descriptor.contains(EventMetadata.class.descriptorString());
+    }
+
     private static boolean isBuiltin(Class<?> type) {
-        return type == Instance.class || type == Event.class;
+        return type == Instance.class || type == Event.class || type == EventMetadata.class;
     }
 
     private static boolean isBuiltinName(String name) {
-        return name.equals(Instance.class.getName()) || name.equals(Event.class.getName());
+        return name.equals(Instance.class.getName()) || name.equals(Event.class.getName()) || name.equals(EventMetadata.class.getName());
     }
 
     private static boolean isCdiMethod(Method method) {
@@ -103,30 +107,44 @@ final class BuiltinBindings {
 
     private void registerParameters(TypeLiteral<?> owner, Executable executable) {
         var parameters = executable.getParameters();
+        boolean observer = executable instanceof Method method && !injectable(method) && !method.isAnnotationPresent(Produces.class)
+                && Arrays.stream(parameters).anyMatch(p -> p.isAnnotationPresent(Observes.class) || p.isAnnotationPresent(ObservesAsync.class));
         for (int i = 0; i < parameters.length; i++) {
             var parameter = parameters[i];
             if (isBuiltin(parameter.getType()) && !parameter.isAnnotationPresent(Disposes.class)
                     && !parameter.isAnnotationPresent(Observes.class) && !parameter.isAnnotationPresent(ObservesAsync.class))
-                bind(parameter, owner.getParameterTypes(executable).get(i));
+                bind(owner, parameter, owner.getParameterTypes(executable).get(i), observer);
         }
     }
 
-    private void bind(AnnotatedElement point, TypeLiteral<?> requested) {
+    private void bind(TypeLiteral<?> owner, AnnotatedElement point, TypeLiteral<?> requested, boolean observer) {
+        var qualifiers = Arrays.stream(point.getAnnotations())
+                .filter(a -> a.annotationType().isAnnotationPresent(Qualifier.class)).toList();
+        if (requested.getRawType() == EventMetadata.class) {
+            if (!observer && (qualifiers.isEmpty() || qualifiers.size() == 1 && qualifiers.getFirst() instanceof Default))
+                throw new DefinitionException("EventMetadata may only be injected into an observer method: " + point);
+            return;
+        }
         if (!(requested.getType() instanceof ParameterizedType parameterized))
             throw new DefinitionException("An injected " + requested.getRawType().getSimpleName()
                     + " requires a type argument at " + point);
         Type argument = parameterized.getActualTypeArguments()[0];
         // An open generic owner has no Guice key until a concrete subtype supplies its type arguments.
         if (GuiceCDIBeanManager.hasTypeVariable(argument)) return;
-        var qualifiers = Arrays.stream(point.getAnnotations())
-                .filter(a -> a.annotationType().isAnnotationPresent(Qualifier.class)).toList();
         if (requested.getRawType() == Event.class) {
             @SuppressWarnings("unchecked")
             var literal = (TypeLiteral<Event<?>>) requested;
-            var key = qualifiers.size() > 1 ? Key.get(literal, BindingAnnotationsProvision.eventSite(point))
-                    : key(literal, qualifiers);
+            var key = Key.get(literal, BindingAnnotationsProvision.eventSite(owner.getRawType(), point));
             var selection = Set.copyOf(qualifiers);
-            if (bound.add(key)) binder.bind(key).toProvider(() -> new CdiEvent<>(manager.get(), argument, selection));
+            if (bound.add(key)) binder.bind(key).toProvider(() -> {
+                var container = manager.get();
+                var site = new CdiInjectionPoint(container.managedBean(owner.getRawType()), owner, point, requested.getType());
+                return new CdiEvent<>(container, argument, selection, site);
+            });
+            if (qualifiers.size() <= 1) {
+                var lookup = key(literal, qualifiers);
+                if (bound.add(lookup)) binder.bind(lookup).toProvider(() -> new CdiEvent<>(manager.get(), argument, selection));
+            }
         } else if (qualifiers.size() <= 1) {
             @SuppressWarnings("unchecked")
             var literal = (TypeLiteral<Instance<?>>) requested;

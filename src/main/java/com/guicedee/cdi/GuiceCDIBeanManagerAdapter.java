@@ -62,6 +62,9 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
             Set.of(Default.Literal.INSTANCE, Any.Literal.INSTANCE),
             (type, bindings) -> new CdiEvent<>(this,
                     type instanceof ParameterizedType p ? p.getActualTypeArguments()[0] : Object.class, bindings), (bean, unused) -> {});
+    private final Bean<?> eventMetadataBean = new ProvidedBean<>(new Object(), EventMetadata.class, Dependent.class,
+            Set.of(EventMetadata.class), Set.of(Default.Literal.INSTANCE, Any.Literal.INSTANCE),
+            (type, bindings) -> observers().currentMetadata(), (bean, unused) -> {});
 
     private synchronized Set<Bean<?>> managedBeans() {
         if (managedBeans == null) managedBeans = ManagedBean.discover(beanManager);
@@ -140,7 +143,7 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
             return instanceBean.withQualifiers(injectionPoint.getQualifiers()).reference(type);
         }
         if (type instanceof ParameterizedType p && p.getRawType() == Event.class) {
-            return eventBean.withQualifiers(injectionPoint.getQualifiers()).reference(type);
+            return new CdiEvent<>(this, p.getActualTypeArguments()[0], injectionPoint.getQualifiers(), injectionPoint);
         }
         if (type instanceof Class) {
             return IGuiceContext.get((Class<?>) type);
@@ -198,6 +201,8 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
             matches.add(instanceBean);
         if (isMatchingBean(containerBean.getTypes(), containerBean.getQualifiers(), beanType, required))
             matches.add(containerBean);
+        if (isMatchingBean(eventMetadataBean.getTypes(), eventMetadataBean.getQualifiers(), beanType, required))
+            matches.add(eventMetadataBean);
         for (Bean<?> bean : managedBeans())
             if (isMatchingBean(bean.getTypes(), bean.getQualifiers(), beanType, required)) matches.add(bean);
         // A Guiced module may supply a qualified provider for the selected type (e.g. Config mappings).
@@ -378,8 +383,13 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
     }
 
     Bean<?> declaringBean(Class<?> owner) {
-        return managedBeans().stream().filter(bean -> bean.getBeanClass() == owner).findFirst()
-                .orElseThrow(() -> new IllegalStateException("Undiscovered observer owner " + owner.getName()));
+        var bean = managedBean(owner);
+        if (bean == null) throw new IllegalStateException("Undiscovered observer owner " + owner.getName());
+        return bean;
+    }
+
+    Bean<?> managedBean(Class<?> owner) {
+        return managedBeans().stream().filter(bean -> bean.getBeanClass() == owner).findFirst().orElse(null);
     }
 
     CdiObservers observers() { return beanManager.getBean(CdiObservers.class); }

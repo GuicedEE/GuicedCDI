@@ -171,10 +171,7 @@ class ManagedBean<T> implements Bean<T> {
                     var target = member.getMember();
                     var site = target instanceof Field field ? field
                             : ((Executable) target).getParameters()[dependency.getParameterIndex()];
-                    var required = CdiCallbackMethod.qualifiers(site);
-                    if (required.isEmpty()) required = Set.of(Default.Literal.INSTANCE);
-                    discovered.add(new ManagedInjectionPoint(this, dependency.getKey().getTypeLiteral().getType(),
-                            required, target, dependency.getParameterIndex()));
+                    discovered.add(new CdiInjectionPoint(this, literal, site, dependency.getKey().getTypeLiteral().getType()));
                 }
             }
             injectionPoints = points = Set.copyOf(discovered);
@@ -182,12 +179,4 @@ class ManagedBean<T> implements Bean<T> {
         return points;
     }
 
-    private record ManagedInjectionPoint(Bean<?> getBean, Type getType, Set<Annotation> getQualifiers,
-                                         Member getMember, int parameterIndex) implements InjectionPoint {
-        @Override public jakarta.enterprise.inject.spi.Annotated getAnnotated() { return null; }
-        @Override public boolean isDelegate() { return false; }
-        @Override public boolean isTransient() {
-            return getMember instanceof Field field && Modifier.isTransient(field.getModifiers());
-        }
-    }
 }

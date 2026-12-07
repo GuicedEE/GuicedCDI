@@ -30,20 +30,20 @@ public class BindingAnnotationsProvision implements BindingAnnotationProvider {
     }
 
     @Override
-    public Annotation combineInjectionPointBindings(TypeLiteral<?> type, AnnotatedElement point,
+    public Annotation bindingAtInjectionPoint(TypeLiteral<?> owner, TypeLiteral<?> type, AnnotatedElement point,
             List<Annotation> qualifiers) {
         if (type.getRawType() != Event.class || qualifiers.stream()
                 .anyMatch(qualifier -> !qualifier.annotationType().isAnnotationPresent(Qualifier.class))) return null;
-        return eventSite(point);
+        return eventSite(owner.getRawType(), point);
     }
 
-    public static Annotation eventSite(AnnotatedElement point) {
+    public static Annotation eventSite(Class<?> owner, AnnotatedElement point) {
         if (point instanceof Field field)
-            return new EventSiteKey(field.getDeclaringClass(), field.toString(), -1);
+            return new EventSiteKey(owner, field.toString(), -1);
         var parameter = (Parameter) point;
         var executable = parameter.getDeclaringExecutable();
         int index = Arrays.asList(executable.getParameters()).indexOf(parameter);
-        return new EventSiteKey(executable.getDeclaringClass(), executable.toString(), index);
+        return new EventSiteKey(owner, executable.toString(), index);
     }
 
     @BindingAnnotation
