@@ -1,6 +1,7 @@
 package com.guicedee.cdi;
 
 import com.google.common.reflect.TypeToken;
+import com.google.inject.TypeLiteral;
 import com.google.inject.util.Types;
 import com.guicedee.client.utils.Discovery;
 import jakarta.annotation.Priority;
@@ -27,6 +28,7 @@ class ManagedBean<T> implements Bean<T> {
     private final Class<? extends Annotation> scope;
     private final String name;
     private final boolean alternative;
+    private volatile Set<InjectionPoint> injectionPoints;
 
     static Set<Class<?>> discoverClasses() {
         Set<Class<? extends Annotation>> markers = new LinkedHashSet<>(List.of(
@@ -141,6 +143,34 @@ class ManagedBean<T> implements Bean<T> {
         }
     }
     @Override public Set<InjectionPoint> getInjectionPoints() {
-        throw new UnsupportedOperationException("CDI injection-point metadata is unavailable");
+        var points = injectionPoints;
+        if (points == null) {
+            var literal = TypeLiteral.get(type);
+            var members = new LinkedHashSet<>(com.google.inject.gee.InjectionPoint.forInstanceMethodsAndFields(literal));
+            members.add(com.google.inject.gee.InjectionPoint.forConstructorOf(literal));
+            var discovered = new LinkedHashSet<InjectionPoint>();
+            for (var member : members) {
+                for (var dependency : member.getDependencies()) {
+                    var target = member.getMember();
+                    var site = target instanceof Field field ? field
+                            : ((Executable) target).getParameters()[dependency.getParameterIndex()];
+                    var required = CdiCallbackMethod.qualifiers(site);
+                    if (required.isEmpty()) required = Set.of(Default.Literal.INSTANCE);
+                    discovered.add(new ManagedInjectionPoint(this, dependency.getKey().getTypeLiteral().getType(),
+                            required, target, dependency.getParameterIndex()));
+                }
+            }
+            injectionPoints = points = Set.copyOf(discovered);
+        }
+        return points;
+    }
+
+    private record ManagedInjectionPoint(Bean<?> getBean, Type getType, Set<Annotation> getQualifiers,
+                                         Member getMember, int parameterIndex) implements InjectionPoint {
+        @Override public jakarta.enterprise.inject.spi.Annotated getAnnotated() { return null; }
+        @Override public boolean isDelegate() { return false; }
+        @Override public boolean isTransient() {
+            return getMember instanceof Field field && Modifier.isTransient(field.getModifiers());
+        }
     }
 }

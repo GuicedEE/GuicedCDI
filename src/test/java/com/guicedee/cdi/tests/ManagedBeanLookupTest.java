@@ -12,6 +12,7 @@ import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Event;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Any;
+import jakarta.enterprise.inject.Default;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.spi.BeanContainer;
 import jakarta.enterprise.inject.spi.BeanManager;
@@ -69,17 +70,22 @@ public class ManagedBeanLookupTest {
 
     record Notice<T>(T value) {}
 
+    @Qualifier
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface Broadcast {}
+
     static class EventSource<T> {
-        @Inject Event<Notice<T>> inherited;
+        @Inject transient Event<Notice<T>> inherited;
     }
 
+    @Dependent
     public static class NoticeSource extends EventSource<String> {
         final Event<Notice<Integer>> numbers;
         Event<Notice<String>> east;
 
-        @Inject NoticeSource(@Any Event<Notice<Integer>> numbers) { this.numbers = numbers; }
+        @Inject NoticeSource(@Any @Broadcast Event<Notice<Integer>> numbers) { this.numbers = numbers; }
 
-        @Inject void initialize(@Region(value = "east", comment = "source") Event<Notice<String>> east) {
+        @Inject void initialize(@Broadcast @Region(value = "east", comment = "source") Event<Notice<String>> east) {
             this.east = east;
         }
     }
@@ -94,8 +100,8 @@ public class ManagedBeanLookupTest {
         @Inject EventTrace trace;
 
         void text(@Observes Notice<String> notice) { trace.received.add("text " + notice.value()); }
-        void number(@Observes Notice<Integer> notice) { trace.received.add("number " + notice.value()); }
-        void east(@Observes @Region(value = "east", comment = "observer") Notice<String> notice) {
+        void number(@Observes @Broadcast Notice<Integer> notice) { trace.received.add("number " + notice.value()); }
+        void east(@Observes @Region(value = "east", comment = "observer") @Broadcast Notice<String> notice) {
             trace.received.add("east " + notice.value());
         }
     }
@@ -112,6 +118,18 @@ public class ManagedBeanLookupTest {
 
             var container = injector.getInstance(BeanContainer.class);
             var type = new jakarta.enterprise.util.TypeLiteral<Event<Notice<String>>>() {};
+            var sourceBean = container.resolve(container.getBeans(NoticeSource.class));
+            var points = sourceBean.getInjectionPoints();
+            assertEquals(3, points.size());
+            var inherited = points.stream().filter(point -> point.getMember().getName().equals("inherited")).findFirst().orElseThrow();
+            assertEquals(type.getType(), inherited.getType());
+            assertEquals(java.util.Set.of(Default.Literal.INSTANCE), inherited.getQualifiers());
+            assertSame(sourceBean, inherited.getBean());
+            assertTrue(inherited.isTransient());
+            var initializer = points.stream().filter(point -> point.getMember().getName().equals("initialize")).findFirst().orElseThrow();
+            assertEquals(type.getType(), initializer.getType());
+            assertEquals(2, initializer.getQualifiers().size());
+            assertTrue(initializer.getQualifiers().stream().anyMatch(Broadcast.class::isInstance));
             var bean = container.resolve(container.getBeans(type.getType()));
             assertEquals(Dependent.class, bean.getScope());
             assertNull(bean.getName());

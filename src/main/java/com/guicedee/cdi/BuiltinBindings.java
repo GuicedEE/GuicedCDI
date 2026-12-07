@@ -6,6 +6,7 @@ import com.google.inject.Provider;
 import com.google.inject.TypeLiteral;
 import com.guicedee.client.utils.Discovery;
 import com.guicedee.client.utils.ClassLoading;
+import com.guicedee.cdi.implementations.BindingAnnotationsProvision;
 import io.github.classgraph.ClassInfo;
 import jakarta.enterprise.event.Event;
 import jakarta.enterprise.event.Observes;
@@ -119,13 +120,14 @@ final class BuiltinBindings {
         if (GuiceCDIBeanManager.hasTypeVariable(argument)) return;
         var qualifiers = Arrays.stream(point.getAnnotations())
                 .filter(a -> a.annotationType().isAnnotationPresent(Qualifier.class)).toList();
-        if (qualifiers.size() > 1) return; // Guice diagnoses multiple binding annotations when resolving the member.
         if (requested.getRawType() == Event.class) {
             @SuppressWarnings("unchecked")
             var literal = (TypeLiteral<Event<?>>) requested;
-            var key = key(literal, qualifiers);
-            if (bound.add(key)) binder.bind(key).toProvider(() -> new CdiEvent<>(manager.get(), argument, Set.copyOf(qualifiers)));
-        } else {
+            var key = qualifiers.size() > 1 ? Key.get(literal, BindingAnnotationsProvision.eventSite(point))
+                    : key(literal, qualifiers);
+            var selection = Set.copyOf(qualifiers);
+            if (bound.add(key)) binder.bind(key).toProvider(() -> new CdiEvent<>(manager.get(), argument, selection));
+        } else if (qualifiers.size() <= 1) {
             @SuppressWarnings("unchecked")
             var literal = (TypeLiteral<Instance<?>>) requested;
             var key = key(literal, qualifiers);
