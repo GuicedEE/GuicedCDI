@@ -57,6 +57,11 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
                     Object.class), Set.of(Default.Literal.INSTANCE, Any.Literal.INSTANCE),
             (type, bindings) -> new CdiInstance<>(this,
                     type instanceof ParameterizedType p ? p.getActualTypeArguments()[0] : Object.class, bindings), (bean, unused) -> {});
+    private final ProvidedBean<Event<?>> eventBean = new ProvidedBean<>(new Object(), Event.class, Dependent.class,
+            Set.of(com.google.inject.util.Types.newParameterizedType(Event.class, Event.class.getTypeParameters()[0])),
+            Set.of(Default.Literal.INSTANCE, Any.Literal.INSTANCE),
+            (type, bindings) -> new CdiEvent<>(this,
+                    type instanceof ParameterizedType p ? p.getActualTypeArguments()[0] : Object.class, bindings), (bean, unused) -> {});
 
     private synchronized Set<Bean<?>> managedBeans() {
         if (managedBeans == null) managedBeans = ManagedBean.discover(beanManager);
@@ -134,6 +139,9 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
         if (type instanceof ParameterizedType p && p.getRawType() == Instance.class) {
             return instanceBean.withQualifiers(injectionPoint.getQualifiers()).reference(type);
         }
+        if (type instanceof ParameterizedType p && p.getRawType() == Event.class) {
+            return eventBean.withQualifiers(injectionPoint.getQualifiers()).reference(type);
+        }
         if (type instanceof Class) {
             return IGuiceContext.get((Class<?>) type);
         }
@@ -181,6 +189,8 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
         validateQualifiers(qualifiers);
         Set<Annotation> required = qualifiers.length == 0 ? Set.of(Default.Literal.INSTANCE)
                 : new LinkedHashSet<>(Arrays.asList(qualifiers));
+        if (beanType instanceof ParameterizedType p && p.getRawType() == Event.class && !GuiceCDIBeanManager.hasTypeVariable(p))
+            return Set.of(eventBean.withQualifiers(Set.copyOf(required)));
         Set<Bean<?>> matches = new LinkedHashSet<>();
         if (beanType instanceof ParameterizedType p && (p.getRawType() == Instance.class || p.getRawType() == jakarta.inject.Provider.class))
             matches.add(instanceBean.withQualifiers(Set.copyOf(required)));
@@ -363,7 +373,8 @@ public abstract class GuiceCDIBeanManagerAdapter implements BeanManager {
     @Override
     public <T> Set<ObserverMethod<? super T>> resolveObserverMethods(T event, Annotation... qualifiers) {
         validateQualifiers(qualifiers);
-        return new LinkedHashSet<>(observers().resolve(event.getClass(), CdiEvent.eventQualifiers(Set.of(qualifiers))));
+        var type = CdiEvent.eventType(Object.class, event.getClass());
+        return new LinkedHashSet<>(observers().resolve(type, CdiEvent.eventQualifiers(Set.of(qualifiers))));
     }
 
     Bean<?> declaringBean(Class<?> owner) {

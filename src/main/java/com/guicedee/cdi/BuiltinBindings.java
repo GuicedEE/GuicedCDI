@@ -7,6 +7,7 @@ import com.google.inject.TypeLiteral;
 import com.guicedee.client.utils.Discovery;
 import com.guicedee.client.utils.ClassLoading;
 import io.github.classgraph.ClassInfo;
+import jakarta.enterprise.event.Event;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.event.ObservesAsync;
 import jakarta.enterprise.inject.Default;
@@ -22,14 +23,14 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.*;
 import java.util.*;
 
-/** Contributes the parameterized Instance keys used by Guiced injection sites. */
-final class InstanceBindings {
+/** Contributes the exact parameterized CDI built-in keys used by Guiced injection sites. */
+final class BuiltinBindings {
     private final Binder binder;
     private final Provider<GuiceCDIBeanManagerAdapterImpl> manager;
     private final Provider<CdiLifecycle> lifecycle;
     private final Set<Key<?>> bound = new HashSet<>();
 
-    InstanceBindings(Binder binder) {
+    BuiltinBindings(Binder binder) {
         this.binder = binder;
         lifecycle = binder.getProvider(CdiLifecycle.class);
         manager = binder.getProvider(GuiceCDIBeanManagerAdapterImpl.class);
@@ -40,7 +41,7 @@ final class InstanceBindings {
         var scan = Discovery.scanResult();
         if (scan != null) {
             for (ClassInfo info : scan.getAllClasses()) {
-                if (!declaresInstancePoint(info)) continue;
+                if (!declaresBuiltinPoint(info)) continue;
                 var owner = ClassLoading.loadClass(info);
                 owners.add(owner);
                 if (owner.getTypeParameters().length != 0)
@@ -54,7 +55,7 @@ final class InstanceBindings {
                 if (injectable(constructor)) registerParameters(type, constructor);
             for (Class<?> declaring = owner; declaring != null && declaring != Object.class; declaring = declaring.getSuperclass()) {
                 for (Field field : declaring.getDeclaredFields()) {
-                    if (field.getType() == Instance.class && injectable(field))
+                    if (isBuiltin(field.getType()) && injectable(field))
                         bind(field, type.getFieldType(field));
                 }
                 for (Method method : declaring.getDeclaredMethods()) {
@@ -70,17 +71,27 @@ final class InstanceBindings {
     }
 
     // Inspect metadata before loading a class. A deployment may include optional client-only classes.
-    private static boolean declaresInstancePoint(ClassInfo info) {
+    private static boolean declaresBuiltinPoint(ClassInfo info) {
         for (var field : info.getDeclaredFieldInfo())
-            if (field.getTypeDescriptorString().equals(Instance.class.descriptorString()) &&
+            if ((field.getTypeDescriptorString().equals(Instance.class.descriptorString())
+                    || field.getTypeDescriptorString().equals(Event.class.descriptorString())) &&
                     (field.hasAnnotation(Inject.class) || field.hasAnnotation(com.google.inject.Inject.class))) return true;
         for (var method : info.getDeclaredMethodAndConstructorInfo()) {
-            if (method.getTypeDescriptorString().contains(Instance.class.descriptorString())) {
+            var descriptor = method.getTypeDescriptorString();
+            if (descriptor.contains(Instance.class.descriptorString()) || descriptor.contains(Event.class.descriptorString())) {
                 for (var parameter : method.getParameterInfo())
-                    if (parameter.getTypeDescriptor().toString().equals(Instance.class.getName())) return true;
+                    if (isBuiltinName(parameter.getTypeDescriptor().toString())) return true;
             }
         }
         return false;
+    }
+
+    private static boolean isBuiltin(Class<?> type) {
+        return type == Instance.class || type == Event.class;
+    }
+
+    private static boolean isBuiltinName(String name) {
+        return name.equals(Instance.class.getName()) || name.equals(Event.class.getName());
     }
 
     private static boolean isCdiMethod(Method method) {
@@ -93,7 +104,7 @@ final class InstanceBindings {
         var parameters = executable.getParameters();
         for (int i = 0; i < parameters.length; i++) {
             var parameter = parameters[i];
-            if (parameter.getType() == Instance.class && !parameter.isAnnotationPresent(Disposes.class)
+            if (isBuiltin(parameter.getType()) && !parameter.isAnnotationPresent(Disposes.class)
                     && !parameter.isAnnotationPresent(Observes.class) && !parameter.isAnnotationPresent(ObservesAsync.class))
                 bind(parameter, owner.getParameterTypes(executable).get(i));
         }
@@ -101,17 +112,29 @@ final class InstanceBindings {
 
     private void bind(AnnotatedElement point, TypeLiteral<?> requested) {
         if (!(requested.getType() instanceof ParameterizedType parameterized))
-            throw new DefinitionException("An injected Instance requires a type argument at " + point);
+            throw new DefinitionException("An injected " + requested.getRawType().getSimpleName()
+                    + " requires a type argument at " + point);
         Type argument = parameterized.getActualTypeArguments()[0];
         // An open generic owner has no Guice key until a concrete subtype supplies its type arguments.
         if (GuiceCDIBeanManager.hasTypeVariable(argument)) return;
         var qualifiers = Arrays.stream(point.getAnnotations())
                 .filter(a -> a.annotationType().isAnnotationPresent(Qualifier.class)).toList();
         if (qualifiers.size() > 1) return; // Guice diagnoses multiple binding annotations when resolving the member.
-        @SuppressWarnings("unchecked")
-        var literal = (TypeLiteral<Instance<?>>) requested;
-        var key = qualifiers.isEmpty() ? Key.get(literal) : Key.get(literal, qualifiers.getFirst());
-        Set<Annotation> required = qualifiers.isEmpty() ? Set.of(Default.Literal.INSTANCE) : Set.copyOf(qualifiers);
-        if (bound.add(key)) binder.bind(key).toProvider(() -> CdiInstance.injected(manager.get(), argument, required, lifecycle.get()));
+        if (requested.getRawType() == Event.class) {
+            @SuppressWarnings("unchecked")
+            var literal = (TypeLiteral<Event<?>>) requested;
+            var key = key(literal, qualifiers);
+            if (bound.add(key)) binder.bind(key).toProvider(() -> new CdiEvent<>(manager.get(), argument, Set.copyOf(qualifiers)));
+        } else {
+            @SuppressWarnings("unchecked")
+            var literal = (TypeLiteral<Instance<?>>) requested;
+            var key = key(literal, qualifiers);
+            Set<Annotation> required = qualifiers.isEmpty() ? Set.of(Default.Literal.INSTANCE) : Set.copyOf(qualifiers);
+            if (bound.add(key)) binder.bind(key).toProvider(() -> CdiInstance.injected(manager.get(), argument, required, lifecycle.get()));
+        }
+    }
+
+    private static <T> Key<T> key(TypeLiteral<T> literal, List<Annotation> qualifiers) {
+        return qualifiers.isEmpty() ? Key.get(literal) : Key.get(literal, qualifiers.getFirst());
     }
 }

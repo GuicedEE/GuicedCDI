@@ -13,7 +13,7 @@ import com.guicedee.client.services.lifecycle.IGuiceConfigurator;
 import com.guicedee.client.utils.Discovery;
 
 /**
- * Binds CDI container services, typed Instance injection points and discovered producer methods and fields.
+ * Binds CDI container services, typed built-in injection points and discovered producer methods and fields.
  * Priority-enabled Jakarta interceptors use Guice constructor interception and method AOP.
  * This module is responsible for making the GuiceCDIBeanManager available for injection.
  *
@@ -51,7 +51,7 @@ public class GuiceCDIModule extends AbstractModule implements IGuiceModule<Guice
         bind(GuiceCDIBeanManagerAdapterImpl.class).in(Singleton.class);
         bindContainerApi(BeanManager.class);
         bindContainerApi(BeanContainer.class);
-        new InstanceBindings(binder()).configure();
+        new BuiltinBindings(binder()).configure();
         ProducerMethods.configure(binder());
         CdiObservers.configure(binder());
         CdiInterceptors.configure(binder());

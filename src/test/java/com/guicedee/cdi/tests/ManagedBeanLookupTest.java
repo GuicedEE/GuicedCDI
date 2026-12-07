@@ -9,6 +9,8 @@ import com.guicedee.cdi.GuiceCDIBeanManager;
 import com.guicedee.cdi.GuiceCDIBeanManagerAdapterImpl;
 import com.guicedee.client.services.IGuiceDiscovery;
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.event.Event;
+import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.spi.BeanContainer;
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -64,6 +67,68 @@ public class ManagedBeanLookupTest {
         @Inject Instance<Repository<?>> repository;
     }
 
+    record Notice<T>(T value) {}
+
+    static class EventSource<T> {
+        @Inject Event<Notice<T>> inherited;
+    }
+
+    public static class NoticeSource extends EventSource<String> {
+        final Event<Notice<Integer>> numbers;
+        Event<Notice<String>> east;
+
+        @Inject NoticeSource(@Any Event<Notice<Integer>> numbers) { this.numbers = numbers; }
+
+        @Inject void initialize(@Region(value = "east", comment = "source") Event<Notice<String>> east) {
+            this.east = east;
+        }
+    }
+
+    @com.google.inject.Singleton
+    public static class EventTrace {
+        final List<String> received = new ArrayList<>();
+    }
+
+    @Dependent
+    public static class NoticeObserver {
+        @Inject EventTrace trace;
+
+        void text(@Observes Notice<String> notice) { trace.received.add("text " + notice.value()); }
+        void number(@Observes Notice<Integer> notice) { trace.received.add("number " + notice.value()); }
+        void east(@Observes @Region(value = "east", comment = "observer") Notice<String> notice) {
+            trace.received.add("east " + notice.value());
+        }
+    }
+
+    @Test
+    void resolvesExactEventKeysForGenericInjectionPointsAndLookup() {
+        String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
+        try {
+            var injector = Guice.createInjector(new GuiceCDIModule());
+            var source = injector.getInstance(NoticeSource.class);
+            source.inherited.fire(new Notice<>("inherited"));
+            source.numbers.fire(new Notice<>(3));
+            source.east.fire(new Notice<>("qualified"));
+
+            var container = injector.getInstance(BeanContainer.class);
+            var type = new jakarta.enterprise.util.TypeLiteral<Event<Notice<String>>>() {};
+            var bean = container.resolve(container.getBeans(type.getType()));
+            assertEquals(Dependent.class, bean.getScope());
+            assertNull(bean.getName());
+            container.createInstance().select(type).get().fire(new Notice<>("lookup"));
+            assertThrows(IllegalArgumentException.class, () -> container.getEvent().fire(new Notice<>("unresolved")));
+
+            var received = injector.getInstance(EventTrace.class).received;
+            assertEquals(5, received.size());
+            assertEquals(List.of("text inherited", "number 3"), received.subList(0, 2));
+            assertTrue(received.subList(2, 4).containsAll(List.of("text qualified", "east qualified")));
+            assertEquals("text lookup", received.getLast());
+        } finally {
+            if (previous == null) System.clearProperty("GUICEDEE_DISCOVERY_MODE");
+            else System.setProperty("GUICEDEE_DISCOVERY_MODE", previous);
+        }
+    }
+
     @Test
     void resolvesActivityMasterStyleAliasesFromAPrivateModule() {
         String previous = System.setProperty("GUICEDEE_DISCOVERY_MODE", "spi");
@@ -93,6 +158,7 @@ public class ManagedBeanLookupTest {
 
     public static class Index implements IGuiceDiscovery<Index> {
         public List<Class<?>> classes() { return List.of(East.class, DefaultService.class, Client.class, LedgerClient.class,
+                NoticeSource.class, NoticeObserver.class,
                 ConstructorInterceptionTest.Subject.class, ConstructorInterceptionTest.RewriteArgument.class,
                 ConstructorInterceptionTest.Batch.class, ConstructorInterceptionTest.Ingredients.class,
                 ConstructorInterceptionTest.CountCalls.class, ConstructorInterceptionTest.ManualInvocation.class,

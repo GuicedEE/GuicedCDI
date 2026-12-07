@@ -36,8 +36,16 @@ final class CdiEvent<T> implements Event<T> {
 
     @Override public void fire(T event) {
         Objects.requireNonNull(event);
-        Type runtime = TypeToken.of(type).getSubtype(event.getClass()).getType();
+        Type runtime = eventType(type, event.getClass());
         for (var observer : manager.observers().resolve(runtime, eventQualifiers(qualifiers))) observer.notify(event);
+    }
+
+    static Type eventType(Type selection, Class<?> eventClass) {
+        Type runtime = TypeToken.of(selection).getSubtype(eventClass).getType();
+        if (GuiceCDIBeanManager.hasTypeVariable(runtime)
+                || runtime instanceof Class<?> raw && raw.getTypeParameters().length > 0)
+            throw new IllegalArgumentException("Unresolvable event type " + runtime.getTypeName());
+        return runtime;
     }
 
     private <U extends T> Event<U> selection(Type subtype, Annotation[] additional) {
