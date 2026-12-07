@@ -151,11 +151,21 @@ public class BeanLifecycleTest {
 
     public interface ApplicationView { ApplicationResource identity(); }
 
+    public interface LifecycleSetting { String value(); }
+    public static final class FirstSetting implements LifecycleSetting {
+        @Override public String value() { return "A"; }
+    }
+    public static final class SecondSetting implements LifecycleSetting {
+        @Override public String value() { return "B"; }
+    }
+
     @ApplicationScoped @Tracked
     public static class ApplicationResource implements ApplicationView {
         int stops;
         @Inject private Resource dependency;
+        @Inject private LifecycleSetting setting;
         @Override public ApplicationResource identity() { return this; }
+        public String generation() { return setting.value(); }
         @PreDestroy private void stop() { stops++; }
 
         @jakarta.enterprise.inject.Produces @ApplicationScoped @jakarta.inject.Named("applicationTicket")
@@ -197,6 +207,7 @@ public class BeanLifecycleTest {
         static final java.util.List<Resource> disposerArguments = new java.util.ArrayList<>();
         static Resource observerArgument;
         static Callbacks observer, disposer;
+        static int deliveries;
         int stops;
 
         @jakarta.enterprise.inject.Produces SharedProduct produce(Resource resource) {
@@ -216,6 +227,7 @@ public class BeanLifecycleTest {
             disposer = this;
         }
         private void notify(Resource resource, @jakarta.enterprise.event.Observes StopEvent event) {
+            deliveries++;
             observerArgument = resource;
             observer = this;
             throw new IllegalStateException("Observer stopped");
@@ -468,16 +480,33 @@ public class BeanLifecycleTest {
     public static void main(String[] args) throws Exception {
         var context = IGuiceContext.instance();
         Resource previous = null;
-        for (int cycle = 0; cycle < 2; cycle++) {
-            ApplicationEvents.events.clear();
+        ApplicationResource previousReference = null;
+        var settings = new java.util.concurrent.atomic.AtomicReference<Class<? extends LifecycleSetting>>();
+        var failStartup = new java.util.concurrent.atomic.AtomicBoolean();
+        ApplicationEvents.events.clear();
             IGuiceContext.registerModule(binder -> {
-                binder.bind(Resource.class);
-                binder.bind(ResourceView.class).to(Resource.class).in(com.google.inject.Scopes.SINGLETON);
-                binder.bind(ApplicationView.class).annotatedWith(com.google.inject.name.Names.named("applicationAlias"))
-                        .to(ApplicationResource.class);
-            });
+            binder.bind(LifecycleSetting.class).to(settings.get());
+            binder.bind(Resource.class);
+            binder.bind(ResourceView.class).to(Resource.class).in(com.google.inject.Scopes.SINGLETON);
+            binder.bind(ApplicationView.class).annotatedWith(com.google.inject.name.Names.named("applicationAlias"))
+                    .to(ApplicationResource.class);
+            if (failStartup.get()) binder.addError("fixture-cdi-startup-failure");
+        });
+        for (int cycle = 0; cycle < 2; cycle++) {
+            String generation = cycle == 0 ? "A" : "B";
+            settings.set(cycle == 0 ? FirstSetting.class : SecondSetting.class);
+            if (cycle == 1) {
+                failStartup.set(true);
+                try {
+                    var failure = assertThrows(RuntimeException.class, context::inject);
+                    assertTrue(failure.getCause().getMessage().contains("fixture-cdi-startup-failure"));
+                    assertTrue(context.existingInjector().isEmpty());
+                } finally {
+                    failStartup.set(false);
+                }
+            }
             var injector = context.inject();
-            context.getLoadingFinished().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            context.getLoadingFinished().toCompletionStage().toCompletableFuture().get(15, TimeUnit.SECONDS);
             assertEquals(List.of("initialized", "startup first", "startup second"), ApplicationEvents.events);
             var container = injector.getInstance(BeanContainer.class);
             assertThrows(com.google.inject.ProvisionException.class, () -> injector.getInstance(FailingOwner.class));
@@ -496,8 +525,13 @@ public class BeanLifecycleTest {
             assertEquals(1, early.stops);
 
             callbackLifecycle(container);
+            assertEquals(cycle + 1, Callbacks.deliveries);
             var appReference = applicationLifecycle(injector);
             var appTarget = appReference.identity();
+            assertEquals(generation, appReference.generation());
+            if (previousReference != null) {
+                assertThrows(ContextNotActiveException.class, previousReference::identity);
+            }
             var transientHandle = container.createInstance().select(TransientClient.class).getHandle();
             var client = transientHandle.get();
             assertSame(appTarget, client.shared);
@@ -546,6 +580,7 @@ public class BeanLifecycleTest {
             assertEquals(1, released.stops);
             if (previous != null) assertEquals(1, previous.stops);
             previous = live;
+            previousReference = appReference;
         }
     }
 }
