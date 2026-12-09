@@ -397,7 +397,7 @@ public class BeanLifecycleTest {
                 "-DGUICEDEE_DISCOVERY_MODE=spi", "--module", "guiced.cdi.tests/" + getClass().getName())
                 .directory(directory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
         try {
-            assertTrue(process.waitFor(45, TimeUnit.SECONDS));
+            assertTrue(process.waitFor(45, TimeUnit.SECONDS), () -> "timed out: " + readLog(log));
             assertEquals(0, process.exitValue(), () -> readLog(log));
         } finally {
             if (process.isAlive()) process.destroyForcibly();
@@ -509,6 +509,12 @@ public class BeanLifecycleTest {
     }
 
     public static void main(String[] args) throws Exception {
+        try { run(); }
+        catch (Throwable failure) { failure.printStackTrace(); System.exit(1); }
+        System.exit(0);
+    }
+
+    private static void run() throws Exception {
         var context = IGuiceContext.instance();
         Resource previous = null;
         ApplicationResource previousReference = null;
@@ -526,12 +532,14 @@ public class BeanLifecycleTest {
         for (int cycle = 0; cycle < 2; cycle++) {
             String generation = cycle == 0 ? "A" : "B";
             settings.set(cycle == 0 ? FirstSetting.class : SecondSetting.class);
+            ApplicationEvents.events.clear();
             if (cycle == 1) {
                 failStartup.set(true);
                 try {
                     var failure = assertThrows(RuntimeException.class, context::inject);
                     assertTrue(failure.getCause().getMessage().contains("fixture-cdi-startup-failure"));
                     assertTrue(context.existingInjector().isEmpty());
+                    assertEquals(List.of(), ApplicationEvents.events, "a failed start must not publish lifecycle events");
                 } finally {
                     failStartup.set(false);
                 }

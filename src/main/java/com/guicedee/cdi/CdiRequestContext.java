@@ -5,6 +5,7 @@ import com.google.inject.Injector;
 import com.google.inject.Key;
 import com.google.inject.Provider;
 import com.google.inject.Scopes;
+import com.google.inject.name.Names;
 import com.guicedee.client.scopes.CallScoper;
 import com.guicedee.client.services.lifecycle.IOnCallScopeExit;
 import jakarta.enterprise.context.ContextNotActiveException;
@@ -17,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** CDI's request view of the current Guiced call. Guice and CDI use the same scoped values. */
 public final class CdiRequestContext extends CdiNormalContext {
@@ -28,8 +30,10 @@ public final class CdiRequestContext extends CdiNormalContext {
     }
 
     private static final CallScoper CALL = new CallScoper();
-    private static final Key<Request> REQUEST = Key.get(Request.class);
-    private static final Provider<Request> CURRENT = CALL.scope(REQUEST, Request::new);
+    private static final AtomicLong GENERATIONS = new AtomicLong();
+    // A call can outlive an injector, so each context keeps its requests under a private key of the shared call values.
+    private final Key<Request> requestKey = Key.get(Request.class, Names.named("guiced.cdi.request." + GENERATIONS.incrementAndGet()));
+    private final Provider<Request> current = CALL.scope(requestKey, Request::new);
     private final Map<Key<?>, Provider<?>> targets = new ConcurrentHashMap<>();
 
     private CdiRequestContext(Provider<Injector> injector) { super(injector); }
@@ -46,7 +50,7 @@ public final class CdiRequestContext extends CdiNormalContext {
         var values = CALL.getValues();
         if (values == null) return false;
         synchronized (values) {
-            var request = (Request) values.get(REQUEST);
+            var request = (Request) values.get(requestKey);
             return request == null || request.active;
         }
     }
@@ -58,33 +62,32 @@ public final class CdiRequestContext extends CdiNormalContext {
     }
 
     // Callers hold the call's map monitor across lookup, provisioning and callback registration.
-    private static Request current() {
-        var request = CURRENT.get();
+    private Request current() {
+        var request = current.get();
         if (!request.active) throw new ContextNotActiveException("The request context is inactive");
         return request;
     }
 
     @Override public <T> Provider<T> scope(Key<T> key, Provider<T> unscoped) {
-        var scoped = CALL.scope(key, () -> {
-            var request = current();
-            if (request.destroying) throw new ContextNotActiveException("Request is being destroyed");
-            T value = unscoped.get();
-            if (value == null) throw new jakarta.enterprise.inject.IllegalProductException("Null request-scoped value for " + key);
-            if (!Scopes.isCircularProxy(value)) {
-                request.entries.put(key, new Entry(value, () -> {
-                    var binding = injector.get().getExistingBinding(Key.get(CdiLifecycle.class));
-                    if (binding != null) {
-                        var lifecycle = binding.getProvider().get();
-                        lifecycle.destroy(lifecycle.target(key, value));
-                    }
-                }));
-            }
-            return value;
-        });
         Provider<T> target = () -> {
             synchronized (callValues()) {
-                current();
-                return scoped.get();
+                var request = current();
+                @SuppressWarnings("unchecked")
+                var existing = (Entry) request.entries.get(key);
+                if (existing != null) return (T) existing.value;
+                if (request.destroying) throw new ContextNotActiveException("Request is being destroyed");
+                T value = unscoped.get();
+                if (value == null) throw new jakarta.enterprise.inject.IllegalProductException("Null request-scoped value for " + key);
+                if (!Scopes.isCircularProxy(value)) {
+                    request.entries.put(key, new Entry(value, () -> {
+                        var binding = injector.get().getExistingBinding(Key.get(CdiLifecycle.class));
+                        if (binding != null) {
+                            var lifecycle = binding.getProvider().get();
+                            lifecycle.destroy(lifecycle.target(key, value));
+                        }
+                    }));
+                }
+                return value;
             }
         };
         targets.put(key, target);
@@ -128,13 +131,10 @@ public final class CdiRequestContext extends CdiNormalContext {
         var values = CALL.getValues();
         if (values == null) return;
         synchronized (values) {
-            if (!(values.get(REQUEST) instanceof Request request)) return;
+            if (!(values.get(requestKey) instanceof Request request)) return;
             var key = key(owner);
             var entry = request.entries.get(key);
-            if (entry != null && entry.value == value) {
-                request.entries.remove(key);
-                if (key instanceof Key<?> guiceKey && values.get(guiceKey) == value) values.remove(guiceKey);
-            }
+            if (entry != null && entry.value == value) request.entries.remove(key);
         }
     }
 
@@ -145,13 +145,12 @@ public final class CdiRequestContext extends CdiNormalContext {
     private static void remove(Request request, Object key) {
         var entry = request.entries.remove(key);
         if (entry == null) return;
-        if (key instanceof Key<?> guiceKey) CALL.getValues().remove(guiceKey);
         entry.destroy.run();
     }
 
     /** Porting hooks can suspend or resume CDI lookups within an open Guiced call. */
     public void setActive(boolean active) {
-        synchronized (callValues()) { CURRENT.get().active = active; }
+        synchronized (callValues()) { current.get().active = active; }
     }
 
     public void destroyInstances() {
@@ -159,7 +158,18 @@ public final class CdiRequestContext extends CdiNormalContext {
     }
 
     private static void finishCall(Map<Key<?>, Object> values) {
-        synchronized (values) { finish((Request) values.get(REQUEST)); }
+        synchronized (values) {
+    RuntimeException failures = null;
+    for (var request : new ArrayList<>(values.values())) {
+        if (!(request instanceof Request open)) continue;
+        try { finish(open); }
+        catch (RuntimeException | Error failure) {
+            if (failures == null) failures = new IllegalStateException("Request destruction failed");
+            failures.addSuppressed(failure);
+        }
+    }
+    if (failures != null) throw failures;
+}
     }
 
     private static void finish(Request request) {
