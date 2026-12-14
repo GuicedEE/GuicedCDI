@@ -154,22 +154,24 @@ public final class CdiRequestContext extends CdiNormalContext {
     }
 
     public void destroyInstances() {
-        finishCall(callValues());
+        finishCall();
     }
 
-    private static void finishCall(Map<Key<?>, Object> values) {
+    private static void finishCall() {
+        // Use the same per-call monitor as provisioning and callback registration.
+        var values = callValues();
         synchronized (values) {
-    RuntimeException failures = null;
-    for (var request : new ArrayList<>(values.values())) {
-        if (!(request instanceof Request open)) continue;
-        try { finish(open); }
-        catch (RuntimeException | Error failure) {
-            if (failures == null) failures = new IllegalStateException("Request destruction failed");
-            failures.addSuppressed(failure);
+            RuntimeException failures = null;
+            for (var request : new ArrayList<>(values.values())) {
+                if (!(request instanceof Request open)) continue;
+                try { finish(open); }
+                catch (RuntimeException | Error failure) {
+                    if (failures == null) failures = new IllegalStateException("Request destruction failed");
+                    failures.addSuppressed(failure);
+                }
+            }
+            if (failures != null) throw failures;
         }
-    }
-    if (failures != null) throw failures;
-}
     }
 
     private static void finish(Request request) {
@@ -193,6 +195,6 @@ public final class CdiRequestContext extends CdiNormalContext {
 
     /** The call-exit SPI runs before CallScoper releases its context-local values. */
     public static final class OnExit implements IOnCallScopeExit<OnExit> {
-        @Override public void onScopeExit() { finishCall(callValues()); }
+        @Override public void onScopeExit() { finishCall(); }
     }
 }
