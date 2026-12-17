@@ -3,7 +3,7 @@
 > **⚠️ Migration & Compatibility Module** — This module is **not** part of the Guiced foundation. It exists solely to assist projects migrating from Jakarta CDI-based frameworks to the native Guice-first model. New projects should use Google Guice annotations and APIs directly. Guiced's foundation is **Guice**, not CDI.
 
 [![Build](https://github.com/GuicedEE/GuicedCDI/actions/workflows/build.yml/badge.svg)](https://github.com/GuicedEE/Guiced-CDI/actions/workflows/build.yml)
-[![Maven Central](https://img.shields.io/maven-central/v/guiced.net/cdi)](https://central.sonatype.com/artifact/guiced.net/cdi)
+[![Maven Central](https://img.shields.io/maven-central/v/com.guicedee/cdi)](https://central.sonatype.com/artifact/com.guicedee/cdi)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue)](https://www.apache.org/licenses/LICENSE-2.0)
 
 ![Java 25+](https://img.shields.io/badge/Java-25%2B-green)
@@ -20,7 +20,7 @@ Built on [Google Guice](https://github.com/google/guice) · [Jakarta CDI](https:
 
 ```xml
 <dependency>
-  <groupId>guiced.net</groupId>
+  <groupId>com.guicedee</groupId>
   <artifactId>cdi</artifactId>
 </dependency>
 ```
@@ -29,7 +29,7 @@ Built on [Google Guice](https://github.com/google/guice) · [Jakarta CDI](https:
 <summary>Gradle (Kotlin DSL)</summary>
 
 ```kotlin
-implementation("guiced.net:cdi:2.7.0-SNAPSHOT")
+implementation("com.guicedee:cdi:2.7.0")
 ```
 </details>
 
