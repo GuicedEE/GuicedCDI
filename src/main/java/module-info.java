@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import com.google.inject.gee.BindScopeProvider;
 import com.google.inject.gee.InjectionPointProvider;
 import com.guicedee.cdi.GuiceCDIModule;

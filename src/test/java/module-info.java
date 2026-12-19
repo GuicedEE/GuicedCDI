@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 open module guiced.cdi.tests {
     requires com.guicedee.cdi;
     requires jakarta.cdi;

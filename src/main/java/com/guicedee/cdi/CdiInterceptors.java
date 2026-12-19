@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package com.guicedee.cdi;
 
 import com.google.common.collect.MapMaker;
