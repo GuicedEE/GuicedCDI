@@ -1,6 +1,6 @@
 # Guiced CDI
 
-> **⚠️ Migration & Compatibility Module** — This module is **not** part of the Guiced foundation. It exists solely to assist projects migrating from Jakarta CDI-based frameworks to the native Guice-first model. New projects should use Google Guice annotations and APIs directly. Guiced's foundation is **Guice**, not CDI.
+> **Migration and code portability** — Guiced runs on Google Guice and Vert.x. Guice creates and wires services. Vert.x handles reactive I/O. The optional CDI bridge lets you reuse components that rely on CDI scopes when migrating an application or sharing code across runtimes.
 
 [![Build](https://github.com/GuicedEE/GuicedCDI/actions/workflows/build.yml/badge.svg)](https://github.com/GuicedEE/Guiced-CDI/actions/workflows/build.yml)
 [![Maven Central](https://img.shields.io/maven-central/v/com.guicedee/cdi)](https://central.sonatype.com/artifact/com.guicedee/cdi)
@@ -9,10 +9,10 @@
 ![Java 25+](https://img.shields.io/badge/Java-25%2B-green)
 ![Guice 7](https://img.shields.io/badge/Guice-7%2B-green)
 
-Lightweight **Jakarta CDI compatibility bridge** for [Guiced](https://github.com/GuicedEE) applications **migrating from CDI-based frameworks**.
-Maps CDI annotations (`@Inject`, `@Named`, `@ApplicationScoped`, `@Qualifier`) to their Guice equivalents, provides a `BeanManager` adapter backed by the Guice injector, and registers itself as the Jakarta `CDIProvider` — so existing CDI-annotated code runs seamlessly inside a Guice-managed container during migration.
+The **Jakarta CDI compatibility bridge** adds discovery, scope management and lifecycle processing for code that depends on CDI behavior.
+Guice supports `jakarta.inject.Inject` directly. The bridge adds support for `@ApplicationScoped`, `@RequestScoped` and supported `BeanManager` operations. Guice remains the injector.
 
-> **For new projects:** Use Google Guice annotations (`com.google.inject.Inject`, `@Singleton`, `@Provides`, etc.) directly. This module is intended as a transitional bridge, not a permanent dependency.
+You can use Guice annotations such as `com.google.inject.Inject`, `@Singleton` and `@Provides` alongside existing CDI components during migration.
 
 Built on [Google Guice](https://github.com/google/guice) · [Jakarta CDI](https://jakarta.ee/specifications/cdi/) · JPMS module `com.guicedee.cdi` · Java 25+
 
